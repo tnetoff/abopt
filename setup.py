@@ -8,4 +8,6 @@ setup(name             = 'ABOpt',
       license          = '',
       url              = '',
       packages         = ['ABOpt'],
+      install_requires = ['numpy',
+                          'tensorflow'],
 )
