@@ -4,15 +4,10 @@ import tensorflow as tf
 from ABOpt import data_structs, kernels
 
 class ABOptimizer:
-    def __init__(self, bounds, N_choice=2):
+    def __init__(self, bounds):
         self.bounds = bounds
-        self.N_choice = N_choice
         
         self.data = data_structs.ABData()
-
-        self.alpha = (np.arange(N_choice-1) - (N_choice-2)/2) * 2
-        self.alpha = np.insert(self.alpha,0,-np.inf)
-        self.alpha = np.append(self.alpha,np.inf)
 
         self.tf_dtype = tf.float64
 
@@ -55,11 +50,13 @@ class ABOptimizer:
             a, b = self.data.pairs[i]
             r = self.data.ranks[i]
 
-            df_i = self.f[b] - self.f[a]
+            if r == 1:
+                df_i = self.f[b] - self.f[a]
+            else:
+                df_i = self.f[a] - self.f[b]
 
-            self.log_liklihood += tf.log(norm.cdf((self.alpha[r+1] - df_i) / (np.sqrt(2) * self.sigma)) - \
-                                    norm.cdf((self.alpha[r]  -  df_i) / (np.sqrt(2) * self.sigma)))
-
+            self.log_liklihood += tf.log(norm.cdf( df_i/(np.sqrt(2)*self.sigma) ))
+                
         # Log Posterior
         self.log_posterior = self.log_liklihood + self.log_prior
 
@@ -83,13 +80,11 @@ class ABOptimizer:
         k_xx = self.kernel(x_pred, x_pred) # Little x - query points
 
         C = tf.hessians(-1 * self.log_prior, self.f)
-        Cinv = C[0] #tf.matrix_inverse(C)[0]
-        Sinv = Cinv #tf.matrix_inverse(self.K + Cinv)
+        Cinv = tf.matrix_inverse(C)[0]
+        Sinv = tf.matrix_inverse(self.K + Cinv)
 
         mu = tf.matmul(k_Xx, tf.reduce_sum(tf.multiply(self.Kinv, self.f),axis=1,keepdims=True), transpose_a=True)
-
         Sigma = k_xx - tf.matmul(k_Xx, tf.matmul(Sinv, k_Xx), transpose_a=True)
-        #Sigma = k_xx - tf.reduce_sum(tf.matmul(k_Xx, tf.matmul(self.Kinv, k_Xx), transpose_a=True), axis=1)
         
         self.pred_x = self.sess.run(x_pred)
         self.pred_mu, self.pred_Sigma = self.sess.run((mu, Sigma), feed_dict={self.X:self.data.X})
@@ -104,7 +99,7 @@ class ABOptimizer:
         plt.fill_between(self.pred_x.reshape(-1),
                          self.pred_mu.reshape(-1) + np.diag(self.pred_Sigma),
                          self.pred_mu.reshape(-1) - np.diag(self.pred_Sigma),
-                         alpha=0.2)
+                         alpha=0.2, color='C0')
         plt.show()
         
 def test():
@@ -112,9 +107,9 @@ def test():
     bounds = np.array([0.,4.],dtype=np.float64)
     ABOpt = ABOptimizer(bounds)
 
-    a = [0,1,2,3,2]
-    b = [1,2,3,4,2.5]
-    r = [1,1,0,0,0]
+    a = [0,1,2,3]
+    b = [1,2,3,4]
+    r = [1,1,0,0]
 
     for i in range(len(a)):
         ABOpt.observe(a[i],b[i],r[i])
