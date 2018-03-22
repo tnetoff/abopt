@@ -35,7 +35,7 @@ class ABOptimizer:
         
         # Create variables
         #-----------------
-        self.f = tf.Variable(tf.zeros((self.data.N,1), dtype=self.tf_dtype))
+        self.f = tf.Variable(tf.zeros(self.data.N, dtype=self.tf_dtype))
         
         # Define graph
         #-------------
@@ -44,7 +44,8 @@ class ABOptimizer:
         self.Kinv = tf.matrix_inverse(self.K)
 
         # Log Prior
-        self.log_prior = tf.log(tf.exp(-1./2 * tf.matmul(tf.matmul(self.f,self.Kinv,transpose_a=True),self.f)))
+        #self.log_prior = tf.log(tf.exp(-1./2 * tf.matmul(tf.matmul(self.f,self.Kinv,transpose_a=True),self.f)))
+        self.log_prior = tf.log(tf.exp(-1./2 * tf.reduce_sum(tf.multiply(tf.reduce_sum(tf.multiply(self.f,self.Kinv), axis=0), self.f))))
         self.log_liklihood = 0
 
         # Log Liklihood
@@ -76,19 +77,16 @@ class ABOptimizer:
         self.fMAP = self.sess.run(self.f)
 
     def predict(self,N=100):
-
         x_pred = tf.linspace(self.bounds[0], self.bounds[1], N)
         x_pred = tf.reshape(x_pred,(-1,1))
         k_Xx = self.kernel(self.X, x_pred) # Big X - observations
         k_xx = self.kernel(x_pred, x_pred) # Little x - query points
 
-        import ipdb; ipdb.set_trace()
-        C = tf.hessians(-1 * self.log_liklihood, self.f)
-        #C = tf.reshape(C, (self.f.shape[0],self.f.shape[0]))
-        Cinv = tf.matrix_inverse(C)
-        Sinv = tf.matrix_inverse(self.K + Cinv)
-        
-        mu = tf.matmul(k_Xx, tf.matmul(self.Kinv, self.f), transpose_a=True)
+        C = tf.hessians(-1 * self.log_prior, self.f)
+        Cinv = C[0] #tf.matrix_inverse(C)[0]
+        Sinv = Cinv #tf.matrix_inverse(self.K + Cinv)
+
+        mu = tf.matmul(k_Xx, tf.reduce_sum(tf.multiply(self.Kinv, self.f),axis=1,keepdims=True), transpose_a=True)
 
         Sigma = k_xx - tf.matmul(k_Xx, tf.matmul(Sinv, k_Xx), transpose_a=True)
         #Sigma = k_xx - tf.reduce_sum(tf.matmul(k_Xx, tf.matmul(self.Kinv, k_Xx), transpose_a=True), axis=1)
@@ -107,7 +105,6 @@ class ABOptimizer:
                          self.pred_mu.reshape(-1) + np.diag(self.pred_Sigma),
                          self.pred_mu.reshape(-1) - np.diag(self.pred_Sigma),
                          alpha=0.2)
-        
         plt.show()
         
 def test():
@@ -115,9 +112,9 @@ def test():
     bounds = np.array([0.,4.],dtype=np.float64)
     ABOpt = ABOptimizer(bounds)
 
-    a = [0,1,2,3]
-    b = [1,2,3,4]
-    r = [1,1,0,0]
+    a = [0,1,2,3,2]
+    b = [1,2,3,4,2.5]
+    r = [1,1,0,0,0]
 
     for i in range(len(a)):
         ABOpt.observe(a[i],b[i],r[i])
