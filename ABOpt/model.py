@@ -18,11 +18,28 @@ class ABOptimizer:
         self.sess = tf.Session()
         
     def observe(self,a,b,r):
+        '''
+        Observe a new pair.
+
+        Parameters
+        ----------
+        a, b  : array_like
+            Observed instances
+        r : int : {0, 1}
+            Preference, 0 if a>b, 1 if b>a
+        '''
         self.data[a,b] = r
 
-    def fit(self):
+    def fit(self, tol=1e-7, maxiter=1e4):
         '''
-        Maximize posterior probability
+        Fit the model by MAP estimation
+
+        Parameters
+        ----------
+        tol : float, optional
+            Relative error in MAP estimation for termination
+        maxiter : int, optional
+            Maximum number of iterations to perform. 
         '''
         # Create placeholders
         #--------------------
@@ -39,11 +56,10 @@ class ABOptimizer:
         self.Kinv = tf.matrix_inverse(self.K)
 
         # Log Prior
-        #self.log_prior = tf.log(tf.exp(-1./2 * tf.matmul(tf.matmul(self.f,self.Kinv,transpose_a=True),self.f)))
         self.log_prior = tf.log(tf.exp(-1./2 * tf.reduce_sum(tf.multiply(tf.reduce_sum(tf.multiply(self.f,self.Kinv), axis=0), self.f))))
-        self.log_liklihood = 0
 
         # Log Liklihood
+        self.log_liklihood = 0
         mu, sigma = tf.constant(0.0, dtype=self.tf_dtype), tf.constant(1.0, dtype=self.tf_dtype)
         norm = tf.distributions.Normal(loc=mu, scale=sigma)
         for i in range(self.data.M):
@@ -67,10 +83,17 @@ class ABOptimizer:
         optimizer = tf.train.GradientDescentOptimizer(0.01)
         train = optimizer.minimize(-1 * self.log_posterior)
         
-        self.sess.run(tf.global_variables_initializer())        
-        for i in range(1000):
+        self.sess.run(tf.global_variables_initializer())
+        counter = 0
+        converged = False
+        prev_loss = np.inf
+        while not converged and counter < maxiter:
             _, loss = self.sess.run((train, self.log_posterior), feed_dict={self.X:self.data.X})
-
+            counter += 1
+            if abs((prev_loss - loss)/loss) < tol:
+                converged = True
+            prev_loss = loss
+                
         self.fMAP = self.sess.run(self.f)
 
     def predict(self,N=100):
@@ -79,7 +102,7 @@ class ABOptimizer:
         k_Xx = self.kernel(self.X, x_pred) # Big X - observations
         k_xx = self.kernel(x_pred, x_pred) # Little x - query points
 
-        C = tf.hessians(-1 * self.log_prior, self.f)
+        C = tf.hessians(-1 * self.log_liklihood, self.f)
         Cinv = tf.matrix_inverse(C)[0]
         Sinv = tf.matrix_inverse(self.K + Cinv)
 
