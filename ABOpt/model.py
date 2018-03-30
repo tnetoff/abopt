@@ -30,7 +30,7 @@ class ABOptimizer:
         '''
         self.data[a,b] = r
 
-    def fit(self, tol=1e-7, maxiter=1e4):
+    def fit(self, tol=1e-7, maxiter=1e10):
         '''
         Fit the model by MAP estimation
 
@@ -48,7 +48,7 @@ class ABOptimizer:
         
         # Create variables
         #-----------------
-        self.f = tf.Variable(tf.zeros(self.data.N, dtype=self.tf_dtype))
+        self.f = tf.Variable(tf.zeros([self.data.N,1], dtype=self.tf_dtype))
         
         # Define graph
         #-------------
@@ -57,8 +57,8 @@ class ABOptimizer:
         self.Kinv = tf.matrix_inverse(self.K)
 
         # Log Prior
-        self.log_prior = tf.log(tf.exp(-1./2 * tf.reduce_sum(tf.multiply(tf.reduce_sum(tf.multiply(self.f,self.Kinv), axis=0), self.f))))
-
+        self.log_prior = tf.log(tf.exp(-1./2 * tf.matmul(self.f, tf.matmul(self.Kinv, self.f), transpose_a=True)))
+        
         # Log Liklihood
         self.log_liklihood = 0
         #mu, sigma = tf.constant(0.0, dtype=self.tf_dtype), tf.constant(1.0, dtype=self.tf_dtype)
@@ -74,13 +74,15 @@ class ABOptimizer:
             self.log_liklihood += tf.log(self._CDF(df_i/(np.sqrt(2)*self.sigma)))
 
         # Log Posterior
-        self.log_posterior = self.log_liklihood + self.log_prior
+        self.log_posterior = self.log_prior + self.log_liklihood
 
         # Gradient descent optimizer
         #---------------------------
         # Run graph
         # For now, using simple GD optimizer. Look into more complex optimizers (2nd order?) or define your own
-        optimizer = tf.train.GradientDescentOptimizer(0.01)
+        #optimizer = tf.train.GradientDescentOptimizer(0.0001)
+        #optimizer = tf.train.AdadeltaOptimizer(0.01)
+        optimizer = tf.train.AdamOptimizer(0.001)
         train = optimizer.minimize(-1 * self.log_posterior)
         
         self.sess.run(tf.global_variables_initializer())
@@ -97,11 +99,14 @@ class ABOptimizer:
         self.fMAP = self.sess.run(self.f)
 
     def predict(self,N=100):
+        '''
+        Compute the predicted mean and covariance
+        '''
         x_pred = tf.linspace(self.bounds[0], self.bounds[1], N)
         x_pred = tf.reshape(x_pred,(-1,1))
         k_Xx = self.kernel(self.X, x_pred) # Big X - observations
-        k_xx = self.kernel(x_pred, x_pred) # Little x - query points
-        mu = tf.matmul(k_Xx, tf.reduce_sum(tf.multiply(self.Kinv, self.f),axis=1,keepdims=True), transpose_a=True)
+        k_xx = self.kernel(x_pred, x_pred) # Little x - query points    
+        mu = tf.matmul(k_Xx, tf.matmul(self.Kinv, self.f), transpose_a=True)
 
         # This doesn't seem to work well
         #C = tf.hessians(-1 * self.log_liklihood, self.f)
@@ -109,8 +114,9 @@ class ABOptimizer:
         #Sinv = tf.matrix_inverse(self.K + Cinv
         #Sigma = k_xx - tf.matmul(k_Xx, tf.matmul(Sinv, k_Xx), transpose_a=True)
 
-        # Andy's method works better, but I don't understand the math.
-        H = tf.hessians(-1 * self.log_posterior, self.f)[0]
+        # Andy's method works better, but I don't understand the math completely.
+        H = tf.hessians(-1 * self.log_posterior, self.f)
+        H = tf.reshape(H, [self.f.shape[0],self.f.shape[0]])
         S = tf.matmul(self.Kinv, tf.matrix_solve_ls(H, self.Kinv)) - self.Kinv
         Sigma = k_xx + tf.matmul(k_Xx, tf.matmul(S, k_Xx), transpose_a=True)
         
@@ -143,9 +149,9 @@ def test():
     bounds = np.array([0.,4.],dtype=np.float64)
     ABOpt = ABOptimizer(bounds)
 
-    a = [0,1,2,3,0]
-    b = [1,2,3,4,1]
-    r = [1,1,0,0,0]
+    a = [0,1,2,3]
+    b = [1,2,3,4]
+    r = [1,1,0,0]
 
     for i in range(len(a)):
         ABOpt.observe(a[i],b[i],r[i])
