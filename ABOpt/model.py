@@ -5,13 +5,12 @@ from ABOpt import data_structs, kernels
 
 class ABOptimizer:
     def __init__(self, bounds):
+        self.tf_dtype = tf.float64
         self.bounds = bounds
         
-        self.data = data_structs.ABData()
+        self.data = data_structs.ABData()        
 
-        self.tf_dtype = tf.float64
-
-        self.kernel = kernels.RBF
+        self.kernel = kernels.RBF(dtype=self.tf_dtype) * class_kernels.Constant(1,dtype=self.tf_dtype)
 
         self.sigma = 1
 
@@ -83,7 +82,7 @@ class ABOptimizer:
         #optimizer = tf.train.GradientDescentOptimizer(0.0001)
         #optimizer = tf.train.AdadeltaOptimizer(0.01)
         optimizer = tf.train.AdamOptimizer(0.001)
-        train = optimizer.minimize(-1 * self.log_posterior)
+        train = optimizer.minimize(-1 * self.log_posterior, var_list = [self.f])
         
         self.sess.run(tf.global_variables_initializer())
         counter = 0
@@ -105,9 +104,9 @@ class ABOptimizer:
         x_pred = tf.linspace(self.bounds[0], self.bounds[1], N)
         x_pred = tf.reshape(x_pred,(-1,1))
         k_Xx = self.kernel(self.X, x_pred) # Big X - observations
-        k_xx = self.kernel(x_pred, x_pred) # Little x - query points    
+        k_xx = self.kernel(x_pred, x_pred) # Little x - query points
         mu = tf.matmul(k_Xx, tf.matmul(self.Kinv, self.f), transpose_a=True)
-
+        
         # This doesn't seem to work well
         #C = tf.hessians(-1 * self.log_liklihood, self.f)
         #Cinv = tf.matrix_inverse(C)[0]
@@ -145,7 +144,6 @@ class ABOptimizer:
         return (1 + tf.erf(x/np.sqrt(2)))/2
 
 def test():
-
     bounds = np.array([0.,4.],dtype=np.float64)
     ABOpt = ABOptimizer(bounds)
 
