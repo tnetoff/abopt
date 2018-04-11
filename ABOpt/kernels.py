@@ -91,7 +91,7 @@ class Constant(Kernel):
     def __call__(self, X, Y=None):
         if Y is None:
             Y = X
-        K = self.const * np.ones((X.shape[0],Y.shape[0]))
+        K = tf.fill((tf.shape(X)[0],tf.shape(Y)[0]), self.const)
         return K
 
 
