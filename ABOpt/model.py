@@ -4,9 +4,19 @@ import tensorflow as tf
 from ABOpt import data_structs, kernels
 
 class ABOptimizer:
+    '''
+    AB Optimizer
+    
+    Parameters
+    ----------
+    bounds : sequence
+        (min, max) pairs for each dimension.
+    '''
+    
     def __init__(self, bounds):
         self.tf_dtype = tf.float64
-        self.bounds = bounds
+        self.bounds = np.array(bounds).reshape(-1,2)   # Bounds is assumed to be dx2
+        self.D = self.bounds.shape[0]
         
         self.data = data_structs.ABData()        
 
@@ -40,40 +50,48 @@ class ABOptimizer:
         maxiter : int, optional
             Maximum number of iterations to perform. 
         '''
-                    
+
+        ##############################################################################
+        # IT may be possible to completely define the graph outside of `fit` using
+        # [None,] shaped placeholder/variables (like I did with the predictive dist)
+        #
+        # The difficult lay in defining the liklihood
+        # Maybe put all tf variables/placeholders into a dict so we don't clutter self
+        ##############################################################################
+        
         # Create placeholders
         #--------------------
-        self.X = tf.placeholder(self.tf_dtype, [self.data.N, self.data.D])
+        self.X = tf.placeholder(self.tf_dtype, [self.data.N, self.D], name='self.X')
         
         # Create variables
         #-----------------
-        self.f = tf.Variable(tf.zeros([self.data.N,1], dtype=self.tf_dtype))
+        f = tf.Variable(tf.zeros([self.data.N,1], dtype=self.tf_dtype))
         
         # Define graph
         #-------------
         # Kernel matrix
-        self.K = self.kernel(self.X)
-        self.Kinv = tf.matrix_inverse(self.K)
+        K = self.kernel(self.X)
+        Kinv = tf.matrix_inverse(K)
 
         # Log Prior
-        self.log_prior = tf.log(tf.exp(-1./2 * tf.matmul(self.f, tf.matmul(self.Kinv, self.f), transpose_a=True)))
+        log_prior = tf.log(tf.exp(-1./2 * tf.matmul(f, tf.matmul(Kinv, f), transpose_a=True)))
         
         # Log Liklihood
-        self.log_liklihood = 0
+        log_liklihood = 0
         #mu, sigma = tf.constant(0.0, dtype=self.tf_dtype), tf.constant(1.0, dtype=self.tf_dtype)
         #norm = tf.distributions.Normal(loc=mu, scale=sigma)
         for i in range(self.data.M):
             a, b = self.data.pairs[i]
             r    = self.data.ranks[i]
 
-            if r == 1: df_i = self.f[b] - self.f[a]
-            else:      df_i = self.f[a] - self.f[b]
+            if r == 1: df_i = f[b] - f[a]
+            else:      df_i = f[a] - f[b]
 
-            #self.log_liklihood += tf.log(norm.cdf( df_i/(np.sqrt(2)*self.sigma) ))
-            self.log_liklihood += tf.log(self._CDF(df_i/(np.sqrt(2)*self.sigma)))
+            #log_liklihood += tf.log(norm.cdf( df_i/(np.sqrt(2)*self.sigma) ))
+            log_liklihood += tf.log(self._CDF(df_i/(np.sqrt(2)*self.sigma)))
 
         # Log Posterior
-        self.log_posterior = self.log_prior + self.log_liklihood
+        log_posterior = log_prior + log_liklihood
 
         # Gradient descent optimizer
         #---------------------------
@@ -82,7 +100,7 @@ class ABOptimizer:
         #optimizer = tf.train.GradientDescentOptimizer(0.0001)
         #optimizer = tf.train.AdadeltaOptimizer(0.01)
         optimizer = tf.train.AdamOptimizer(0.001)
-        train = optimizer.minimize(-1 * self.log_posterior, var_list = [self.f])
+        train = optimizer.minimize(-1 * log_posterior, var_list = [f])
         
         self.sess.run(tf.global_variables_initializer())
         counter = 0
@@ -95,46 +113,84 @@ class ABOptimizer:
                 converged = True
             prev_loss = loss
                 
-        self.fMAP = self.sess.run(self.f)
+        self.fMAP = self.sess.run(f)
 
-    def predict(self,N=100):
-        '''
-        Compute the predicted mean and covariance
-        '''
-        x_pred = tf.linspace(self.bounds[0], self.bounds[1], N)
-        x_pred = tf.reshape(x_pred,(-1,1))
-        k_Xx = self.kernel(self.X, x_pred) # Big X - observations
-        k_xx = self.kernel(x_pred, x_pred) # Little x - query points
-        mu = tf.matmul(k_Xx, tf.matmul(self.Kinv, self.f), transpose_a=True)
-        
-        # This doesn't seem to work well
-        #C = tf.hessians(-1 * self.log_liklihood, self.f)
-        #Cinv = tf.matrix_inverse(C)[0]
-        #Sinv = tf.matrix_inverse(self.K + Cinv
-        #Sigma = k_xx - tf.matmul(k_Xx, tf.matmul(Sinv, k_Xx), transpose_a=True)
+        # Create predictive placeholders
+        #-------------------------------
+        self.X_pred = tf.placeholder(self.tf_dtype, shape = [None, self.D], name='X_pred')
+        k_Xx = self.kernel(self.X, self.X_pred) # Big X - observations
+        k_xx = self.kernel(self.X_pred, self.X_pred) # Little x - query points
+        self.mu_pred = tf.reshape(tf.matmul(k_Xx, tf.matmul(Kinv, f), transpose_a=True), [-1])
 
-        # Andy's method works better, but I don't understand the math completely.
-        H = tf.hessians(-1 * self.log_posterior, self.f)
-        H = tf.reshape(H, [self.f.shape[0],self.f.shape[0]])
-        S = tf.matmul(self.Kinv, tf.matrix_solve_ls(H, self.Kinv)) - self.Kinv
-        Sigma = k_xx + tf.matmul(k_Xx, tf.matmul(S, k_Xx), transpose_a=True)
+        H = tf.hessians(-1 * self.log_posterior, f)
+        H = tf.reshape(H, [f.shape[0],f.shape[0]])
+        S = tf.matmul(Kinv, tf.matrix_solve_ls(H, Kinv)) - Kinv
+        self.sigma_pred = k_xx + tf.matmul(k_Xx, tf.matmul(S, k_Xx), transpose_a=True)
         
-        self.pred_x = self.sess.run(x_pred)
-        self.pred_mu, self.pred_Sigma = self.sess.run((mu, Sigma), feed_dict={self.X:self.data.X})
+    def predict(self, X, return_std=False, return_cov=False):
+        '''
+        Compute the predicted mean and covariance at X
         
-    def plot(self):
+        Parameters
+        ----------
+        X : array-like
+            NxD array of query points
+        return_std : bool, default: False
+            If True, the standard-deviation of the predictive distribution
+            at `X` is returned along with the mean
+        return_cov : bool, default: False
+            If True, the covariance of the joint predictive distribution
+            at `X` is returned along with the mean
+
+        Returns
+        -------
+        mean : (N,) array 
+            Mean of the predictive distribution at `X`
+        std : (N,) array
+            Standard deviation of the predictive distribution at `X`. Only
+            returned when `return_std` is true.
+        cov : (N,N) array
+            Covariance of the joint predictive distribution at `X`. Only
+            returned when `return_std` is true.
+        '''
+
+        #################################################################
+        # Need to figure out how to only compute the diag for return_std
+        #################################################################
+        
+        X.shape = (-1, self.D) # ensure 2D
+
+        if not (return_std or return_cov):
+            mu = self.sess.run(self.mu_pred, feed_dict={self.X : self.data.X,
+                                                       self.X_pred : X})
+            return mu
+        else:
+            mu, Sigma = self.sess.run((self.mu_pred, self.sigma_pred), feed_dict={self.X : self.data.X,
+                                                                             self.X_pred : X})
+            ret = (mu,)
+            if return_std:
+                ret += (np.diag(Sigma),)
+            if return_cov:
+                ret += (Sigma,)
+            return ret
+                
+    def plot(self, N=100):
         import matplotlib as mpl
         mpl.use('TkAgg')
         import matplotlib.pyplot as plt
 
+        X = np.linspace(self.bounds[0,0], self.bounds[0,1], N)
+        mu, sigma = self.predict(X, return_std=True)
+
+        X.shape = (-1)
         fig,ax = plt.subplots(2,1,sharex=True)
         ax[0].scatter(self.data.X, self.fMAP)
-        ax[0].plot(self.pred_x, self.pred_mu)
-        ax[0].fill_between(self.pred_x.reshape(-1),
-                         self.pred_mu.reshape(-1) + np.diag(self.pred_Sigma),
-                         self.pred_mu.reshape(-1) - np.diag(self.pred_Sigma),
-                         alpha=0.2, color='C0')
-        ax[1].plot(self.pred_x, np.diag(self.pred_Sigma))
+        ax[0].plot(X, mu)
+        ax[0].fill_between(X,
+                           mu + sigma,
+                           mu - sigma,
+                           alpha=0.2, color='C0')
+        ax[1].plot(X, sigma)
         plt.show()
 
 
@@ -155,7 +211,6 @@ def test():
         ABOpt.observe(a[i],b[i],r[i])
 
     ABOpt.fit()
-    ABOpt.predict()
     ABOpt.plot()
     
 if __name__ == '__main__':
