@@ -10,7 +10,7 @@ class ABOptimizer:
         
         self.data = data_structs.ABData()        
 
-        self.kernel = kernels.RBF(dtype=self.tf_dtype) * class_kernels.Constant(1,dtype=self.tf_dtype)
+        self.kernel = kernels.RBF(dtype=self.tf_dtype) * kernels.Constant(1,dtype=self.tf_dtype)
 
         self.sigma = 1
 
