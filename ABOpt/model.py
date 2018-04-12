@@ -26,6 +26,7 @@ class ABOptimizer:
 
         self.sess = tf.Session()
         
+        
     def observe(self,a,b,r):
         '''
         Observe a new pair.
@@ -78,8 +79,6 @@ class ABOptimizer:
         
         # Log Liklihood
         log_liklihood = 0
-        #mu, sigma = tf.constant(0.0, dtype=self.tf_dtype), tf.constant(1.0, dtype=self.tf_dtype)
-        #norm = tf.distributions.Normal(loc=mu, scale=sigma)
         for i in range(self.data.M):
             a, b = self.data.pairs[i]
             r    = self.data.ranks[i]
@@ -87,33 +86,10 @@ class ABOptimizer:
             if r == 1: df_i = f[b] - f[a]
             else:      df_i = f[a] - f[b]
 
-            #log_liklihood += tf.log(norm.cdf( df_i/(np.sqrt(2)*self.sigma) ))
             log_liklihood += tf.log(self._CDF(df_i/(np.sqrt(2)*self.sigma)))
 
         # Log Posterior
-        log_posterior = log_prior + log_liklihood
-
-        # Gradient descent optimizer
-        #---------------------------
-        # Run graph
-        # For now, using simple GD optimizer. Look into more complex optimizers (2nd order?) or define your own
-        #optimizer = tf.train.GradientDescentOptimizer(0.0001)
-        #optimizer = tf.train.AdadeltaOptimizer(0.01)
-        optimizer = tf.train.AdamOptimizer(0.001)
-        train = optimizer.minimize(-1 * log_posterior, var_list = [f])
-        
-        self.sess.run(tf.global_variables_initializer())
-        counter = 0
-        converged = False
-        prev_loss = np.inf
-        while not converged and counter < maxiter:
-            _, loss = self.sess.run((train, self.log_posterior), feed_dict={self.X:self.data.X})
-            counter += 1
-            if abs((prev_loss - loss)/loss) < tol:
-                converged = True
-            prev_loss = loss
-                
-        self.fMAP = self.sess.run(f)
+        self.log_posterior = log_prior + log_liklihood
 
         # Create predictive placeholders
         #-------------------------------
@@ -126,6 +102,47 @@ class ABOptimizer:
         H = tf.reshape(H, [f.shape[0],f.shape[0]])
         S = tf.matmul(Kinv, tf.matrix_solve_ls(H, Kinv)) - Kinv
         self.sigma_pred = k_xx + tf.matmul(k_Xx, tf.matmul(S, k_Xx), transpose_a=True)
+        
+        # Gradient descent optimizer
+        #---------------------------
+        # Run graph
+        # For now, using simple GD optimizer. Look into more complex optimizers (2nd order?) or define your own
+        #optimizer = tf.train.GradientDescentOptimizer(0.0001)
+        #optimizer = tf.train.AdadeltaOptimizer(0.01)
+        optimizer = tf.train.AdamOptimizer(0.001)
+        train = optimizer.minimize(-1 * self.log_posterior, var_list = [f])
+        
+        self.sess.run(tf.global_variables_initializer())
+        counter = 0
+        converged = False
+        prev_loss = np.inf
+        
+        '''
+        while not converged and counter < maxiter:
+            _, loss = self.sess.run((train, self.log_posterior), feed_dict={self.X:self.data.X})
+            counter += 1
+            if abs((prev_loss - loss)/loss) < tol:
+                converged = True
+            prev_loss = loss
+        '''
+
+        # Newton-Raphson Recursion
+        Hinv = tf.matrix_inverse(H)
+        grad = tf.gradients(-1 * self.log_posterior, f)
+        new_f = f.assign(f - tf.matmul(Hinv, tf.reshape(grad, (-1,1))))
+
+        self.sess.run(tf.global_variables_initializer())
+
+        while not converged and counter < maxiter:
+            _, loss = self.sess.run([new_f, -1*self.log_posterior], feed_dict={self.X:self.data.X})
+            #print(loss)
+            counter += 1
+            if abs((prev_loss - loss)/loss) < tol:
+                converged = True
+            prev_loss = loss
+        print(counter)
+        self.fMAP = self.sess.run(f)
+        
         
     def predict(self, X, return_std=False, return_cov=False):
         '''
@@ -199,6 +216,9 @@ class ABOptimizer:
     def _CDF(self,x):
         return (1 + tf.erf(x/np.sqrt(2)))/2
 
+
+    
+    
 def test():
     bounds = np.array([0.,4.],dtype=np.float64)
     ABOpt = ABOptimizer(bounds)
