@@ -14,6 +14,8 @@ class ABOptimizer:
     '''
     
     def __init__(self, bounds):
+        tf.reset_default_graph()
+
         self.tf_dtype = tf.float64
         self.bounds = np.array(bounds).reshape(-1,2)   # Bounds is assumed to be dx2
         self.D = self.bounds.shape[0]
@@ -24,8 +26,54 @@ class ABOptimizer:
 
         self.sigma = 1
 
-        self.sess = tf.Session()
+        self.sess = tf.Session()#config=tf.ConfigProto(log_device_placement=True))
+
+        self.tf = {}
+        self._define_graph()
         
+    def _define_graph(self):
+        '''
+        Defines the computational graph
+        '''
+        # Create Placeholders
+        #--------------------
+        self.tf['X']      = tf.placeholder(self.tf_dtype, [None, self.D])
+        self.tf['X_pred'] = tf.placeholder(self.tf_dtype, [None, self.D])
+        self.tf['a'] = tf.placeholder(tf.int32, [None])
+        self.tf['b'] = tf.placeholder(tf.int32, [None])
+        
+        # Create Variables
+        #-----------------
+        self.tf['f'] = tf.Variable(tf.zeros([tf.shape(self.tf['X'])[0], 1], dtype=self.tf_dtype) , validate_shape=False)
+
+        # Define the graph
+        #-----------------
+        Kinv = tf.matrix_inverse(self.kernel(self.tf['X']))
+
+        log_prior = tf.log(tf.exp(-1./2 * tf.matmul(self.tf['f'], tf.matmul(Kinv, self.tf['f']), transpose_a=True)))
+
+        df = tf.gather(self.tf['f'], self.tf['a']) - tf.gather(self.tf['f'], self.tf['b'])
+        log_liklihood = tf.reduce_sum(tf.log(self._CDF(df/(np.sqrt(2) * self.sigma))))
+        
+        self.tf['log_posterior'] = log_prior + log_liklihood
+        
+        # Define Newton-Raphson variables
+        #--------------------------------
+        H = tf.hessians(-1 * self.tf['log_posterior'], self.tf['f'])
+        H = tf.reshape(H, [tf.shape(self.tf['f'])[0],tf.shape(self.tf['f'])[0]])
+        Hinv = tf.matrix_inverse(H)
+        grad = tf.reshape(tf.gradients(-1 * self.tf['log_posterior'], self.tf['f'])[0], (-1,1))
+        self.tf['new_f'] = self.tf['f'].assign(self.tf['f'] - tf.matmul(Hinv, grad))
+        
+        # Define prediction variables
+        #------------------------------------------
+        k_Xx = self.kernel(self.tf['X'], self.tf['X_pred'])  # Big X - observations
+        k_xx = self.kernel(self.tf['X_pred'])                # Little x - query points
+        S = tf.matmul(Kinv, tf.matrix_solve_ls(H, Kinv)) - Kinv
+
+        self.tf['mu_pred'] = tf.reshape(tf.matmul(k_Xx, tf.matmul(Kinv, self.tf['f']), transpose_a=True), [-1])
+        self.tf['sigma_pred'] = k_xx + tf.matmul(k_Xx, tf.matmul(S, k_Xx), transpose_a=True)
+                
     def observe(self,a,b,r):
         '''
         Observe a new pair.
@@ -50,82 +98,33 @@ class ABOptimizer:
         maxiter : int, optional
             Maximum number of iterations to perform. 
         '''
-
-        ##############################################################################
-        # IT may be possible to completely define the graph outside of `fit` using
-        # [None,] shaped placeholder/variables (like I did with the predictive dist)
-        #
-        # The difficult lay in defining the liklihood
-        # Maybe put all tf variables/placeholders into a dict so we don't clutter self
-        ##############################################################################
+        pairs = np.array(self.data.pairs)
+        a, b = [], []
+        for i in range(pairs.shape[0]):
+            if self.data.ranks[i] == 0:
+                a.append(pairs[i,0])
+                b.append(pairs[i,1])
+            else:
+                a.append(pairs[i,1])
+                b.append(pairs[i,0])
         
-        # Create placeholders
-        #--------------------
-        self.X = tf.placeholder(self.tf_dtype, [self.data.N, self.D], name='self.X')
-        
-        # Create variables
-        #-----------------
-        f = tf.Variable(tf.zeros([self.data.N,1], dtype=self.tf_dtype))
-        
-        # Define graph
-        #-------------
-        # Kernel matrix
-        K = self.kernel(self.X)
-        Kinv = tf.matrix_inverse(K)
+        # Newton-Raphson Recursion
+        feed_dict = {self.tf['X'] : self.data.X,
+                     self.tf['a'] : a,
+                     self.tf['b'] : b}
 
-        # Log Prior
-        log_prior = tf.log(tf.exp(-1./2 * tf.matmul(f, tf.matmul(Kinv, f), transpose_a=True)))
-        
-        # Log Liklihood
-        log_liklihood = 0
-        #mu, sigma = tf.constant(0.0, dtype=self.tf_dtype), tf.constant(1.0, dtype=self.tf_dtype)
-        #norm = tf.distributions.Normal(loc=mu, scale=sigma)
-        for i in range(self.data.M):
-            a, b = self.data.pairs[i]
-            r    = self.data.ranks[i]
+        self.sess.run(tf.global_variables_initializer(), feed_dict=feed_dict)
+        converged, counter, prev_loss = False, 0, np.inf
 
-            if r == 1: df_i = f[b] - f[a]
-            else:      df_i = f[a] - f[b]
-
-            #log_liklihood += tf.log(norm.cdf( df_i/(np.sqrt(2)*self.sigma) ))
-            log_liklihood += tf.log(self._CDF(df_i/(np.sqrt(2)*self.sigma)))
-
-        # Log Posterior
-        log_posterior = log_prior + log_liklihood
-
-        # Gradient descent optimizer
-        #---------------------------
-        # Run graph
-        # For now, using simple GD optimizer. Look into more complex optimizers (2nd order?) or define your own
-        #optimizer = tf.train.GradientDescentOptimizer(0.0001)
-        #optimizer = tf.train.AdadeltaOptimizer(0.01)
-        optimizer = tf.train.AdamOptimizer(0.001)
-        train = optimizer.minimize(-1 * log_posterior, var_list = [f])
-        
-        self.sess.run(tf.global_variables_initializer())
-        counter = 0
-        converged = False
-        prev_loss = np.inf
         while not converged and counter < maxiter:
-            _, loss = self.sess.run((train, self.log_posterior), feed_dict={self.X:self.data.X})
+            _, loss = self.sess.run([self.tf['new_f'], -1*self.tf['log_posterior']], feed_dict=feed_dict)
             counter += 1
-            if abs((prev_loss - loss)/loss) < tol:
+            if (loss == 0) or abs((prev_loss - loss)/loss) < tol:
                 converged = True
             prev_loss = loss
-                
-        self.fMAP = self.sess.run(f)
-
-        # Create predictive placeholders
-        #-------------------------------
-        self.X_pred = tf.placeholder(self.tf_dtype, shape = [None, self.D], name='X_pred')
-        k_Xx = self.kernel(self.X, self.X_pred) # Big X - observations
-        k_xx = self.kernel(self.X_pred, self.X_pred) # Little x - query points
-        self.mu_pred = tf.reshape(tf.matmul(k_Xx, tf.matmul(Kinv, f), transpose_a=True), [-1])
-
-        H = tf.hessians(-1 * self.log_posterior, f)
-        H = tf.reshape(H, [f.shape[0],f.shape[0]])
-        S = tf.matmul(Kinv, tf.matrix_solve_ls(H, Kinv)) - Kinv
-        self.sigma_pred = k_xx + tf.matmul(k_Xx, tf.matmul(S, k_Xx), transpose_a=True)
+            print('Iter : {} loss : {}'.format(counter, loss[0,0]))
+        
+        self.fMAP = self.sess.run(self.tf['f'])
         
     def predict(self, X, return_std=False, return_cov=False):
         '''
@@ -160,13 +159,28 @@ class ABOptimizer:
         
         X.shape = (-1, self.D) # ensure 2D
 
+        pairs = np.array(self.data.pairs)
+        a, b = [], []
+        for i in range(pairs.shape[0]):
+            if self.data.ranks[i] == 0:
+                a.append(pairs[i,0])
+                b.append(pairs[i,1])
+            else:
+                a.append(pairs[i,1])
+                b.append(pairs[i,0])
+                
+        # Newton-Raphson Recursion
+        feed_dict={self.tf['X']      : self.data.X,
+                   self.tf['X_pred'] : X,
+                   self.tf['a'] : a,
+                   self.tf['b'] : b}
+        
+        
         if not (return_std or return_cov):
-            mu = self.sess.run(self.mu_pred, feed_dict={self.X : self.data.X,
-                                                       self.X_pred : X})
+            mu = self.sess.run(self.tf['mu_pred'], feed_dict=feed_dict)
             return mu
         else:
-            mu, Sigma = self.sess.run((self.mu_pred, self.sigma_pred), feed_dict={self.X : self.data.X,
-                                                                             self.X_pred : X})
+            mu, Sigma = self.sess.run((self.tf['mu_pred'], self.tf['sigma_pred']), feed_dict=feed_dict)
             ret = (mu,)
             if return_std:
                 ret += (np.diag(Sigma),)
@@ -199,19 +213,49 @@ class ABOptimizer:
     def _CDF(self,x):
         return (1 + tf.erf(x/np.sqrt(2)))/2
 
-def test():
-    bounds = np.array([0.,4.],dtype=np.float64)
-    ABOpt = ABOptimizer(bounds)
 
+def speed_test():
+    init, fit, pred = [], [], []
+    for i in range(10):
+        a,b,c = test()
+        init.append(a)
+        fit.append(b)
+        pred.append(c)
+        
+    print(('Init : {:0.2f} +- {:0.3f}\nFit  : {:0.2f} +- {:0.3f}\nPred : {:0.2f} +- {:0.3f}').format(np.mean(init),
+                                                                                                     np.std(init),
+                                                                                                     np.mean(fit),
+                                                                                                     np.std(fit),
+                                                                                                     np.mean(pred),
+                                                                                                     np.std(pred)))
+    
+def test():
+    from datetime import datetime
+
+    bounds = np.array([0.,4.],dtype=np.float64)
+
+    t0 = datetime.now()
+    ABOpt = ABOptimizer(bounds)
+    t_init = (datetime.now() - t0).total_seconds()
+    
     a = [0,1,2,3]
     b = [1,2,3,4]
     r = [1,1,0,0]
-
+    
     for i in range(len(a)):
         ABOpt.observe(a[i],b[i],r[i])
 
+    t0 = datetime.now()
     ABOpt.fit()
-    ABOpt.plot()
+    t_fit = (datetime.now() - t0).total_seconds()
     
+    t0 = datetime.now()
+    ABOpt.plot()
+    t_pred = (datetime.now() - t0).total_seconds()
+
+    #writer = tf.summary.FileWriter("tf.log", graph=tf.get_default_graph())
+    return t_init, t_fit, t_pred
+
+
 if __name__ == '__main__':
     test()
