@@ -14,22 +14,22 @@ class ABOptimizer:
     '''
     
     def __init__(self, bounds):
-        tf.reset_default_graph()
-
         self.tf_dtype = tf.float64
         self.bounds = np.array(bounds).reshape(-1,2)   # Bounds is assumed to be dx2
         self.D = self.bounds.shape[0]
         
         self.data = data_structs.ABData()        
 
-        self.kernel = kernels.RBF(dtype=self.tf_dtype) * kernels.Constant(1,dtype=self.tf_dtype)
 
         self.sigma = 1
+    
+        self.tf = {}             # Tensorflow Variables
 
-        self.sess = tf.Session()#config=tf.ConfigProto(log_device_placement=True))
-
-        self.tf = {}
-        self._define_graph()
+        self.graph = tf.Graph()
+        with self.graph.as_default():
+            self.kernel = kernels.RBF(dtype=self.tf_dtype) * kernels.Constant(1,dtype=self.tf_dtype)
+            self._define_graph()
+        self.sess = tf.Session(graph=self.graph) #config=tf.ConfigProto(log_device_placement=True))
         
     def _define_graph(self):
         '''
@@ -41,7 +41,7 @@ class ABOptimizer:
         self.tf['X_pred'] = tf.placeholder(self.tf_dtype, [None, self.D])
         self.tf['a'] = tf.placeholder(tf.int32, [None])
         self.tf['b'] = tf.placeholder(tf.int32, [None])
-        
+
         # Create Variables
         #-----------------
         self.tf['f'] = tf.Variable(tf.zeros([tf.shape(self.tf['X'])[0], 1], dtype=self.tf_dtype) , validate_shape=False)
@@ -54,9 +54,9 @@ class ABOptimizer:
 
         df = tf.gather(self.tf['f'], self.tf['a']) - tf.gather(self.tf['f'], self.tf['b'])
         log_liklihood = tf.reduce_sum(tf.log(self._CDF(df/(np.sqrt(2) * self.sigma))))
-        
+
         self.tf['log_posterior'] = log_prior + log_liklihood
-        
+
         # Define Newton-Raphson variables
         #--------------------------------
         H = tf.hessians(-1 * self.tf['log_posterior'], self.tf['f'])
@@ -64,7 +64,7 @@ class ABOptimizer:
         Hinv = tf.matrix_inverse(H)
         grad = tf.reshape(tf.gradients(-1 * self.tf['log_posterior'], self.tf['f'])[0], (-1,1))
         self.tf['new_f'] = self.tf['f'].assign(self.tf['f'] - tf.matmul(Hinv, grad))
-        
+
         # Define prediction variables
         #------------------------------------------
         k_Xx = self.kernel(self.tf['X'], self.tf['X_pred'])  # Big X - observations
@@ -73,7 +73,9 @@ class ABOptimizer:
 
         self.tf['mu_pred'] = tf.reshape(tf.matmul(k_Xx, tf.matmul(Kinv, self.tf['f']), transpose_a=True), [-1])
         self.tf['sigma_pred'] = k_xx + tf.matmul(k_Xx, tf.matmul(S, k_Xx), transpose_a=True)
-                
+
+        self.tf['init'] = tf.global_variables_initializer()
+        
     def observe(self,a,b,r):
         '''
         Observe a new pair.
@@ -113,7 +115,7 @@ class ABOptimizer:
                      self.tf['a'] : a,
                      self.tf['b'] : b}
 
-        self.sess.run(tf.global_variables_initializer(), feed_dict=feed_dict)
+        self.sess.run(self.tf['init'], feed_dict=feed_dict)
         converged, counter, prev_loss = False, 0, np.inf
 
         while not converged and counter < maxiter:
@@ -123,9 +125,9 @@ class ABOptimizer:
                 converged = True
             prev_loss = loss
             print('Iter : {} loss : {}'.format(counter, loss[0,0]))
-        
+
         self.fMAP = self.sess.run(self.tf['f'])
-        
+
     def predict(self, X, return_std=False, return_cov=False):
         '''
         Compute the predicted mean and covariance at X
@@ -175,7 +177,6 @@ class ABOptimizer:
                    self.tf['a'] : a,
                    self.tf['b'] : b}
         
-        
         if not (return_std or return_cov):
             mu = self.sess.run(self.tf['mu_pred'], feed_dict=feed_dict)
             return mu
@@ -187,7 +188,7 @@ class ABOptimizer:
             if return_cov:
                 ret += (Sigma,)
             return ret
-                
+
     def plot(self, N=100):
         import matplotlib as mpl
         mpl.use('TkAgg')
