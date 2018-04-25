@@ -208,36 +208,27 @@ class ABOptimizer:
         ax[1].plot(X, sigma)
         plt.show()
 
+    def log_graph(self, logdir):
+        '''
+        Log the TF graph to file.
+
+        Parameters
+        ----------
+        logdir : str
+            Output directory
+        '''
+        tf.summary.FileWriter(logdir, graph=self.graph)
 
     # Helper Functions
     #------------------------------------------------------
     def _CDF(self,x):
         return (1 + tf.erf(x/np.sqrt(2)))/2
 
-
-def speed_test():
-    init, fit, pred = [], [], []
-    for i in range(10):
-        a,b,c = test()
-        init.append(a)
-        fit.append(b)
-        pred.append(c)
-        
-    print(('Init : {:0.2f} +- {:0.3f}\nFit  : {:0.2f} +- {:0.3f}\nPred : {:0.2f} +- {:0.3f}').format(np.mean(init),
-                                                                                                     np.std(init),
-                                                                                                     np.mean(fit),
-                                                                                                     np.std(fit),
-                                                                                                     np.mean(pred),
-                                                                                                     np.std(pred)))
     
 def test():
-    from datetime import datetime
-
     bounds = np.array([0.,4.],dtype=np.float64)
 
-    t0 = datetime.now()
     ABOpt = ABOptimizer(bounds)
-    t_init = (datetime.now() - t0).total_seconds()
     
     a = [0,1,2,3]
     b = [1,2,3,4]
@@ -246,17 +237,11 @@ def test():
     for i in range(len(a)):
         ABOpt.observe(a[i],b[i],r[i])
 
-    t0 = datetime.now()
     ABOpt.fit()
-    t_fit = (datetime.now() - t0).total_seconds()
     
-    t0 = datetime.now()
     ABOpt.plot()
-    t_pred = (datetime.now() - t0).total_seconds()
 
-    #writer = tf.summary.FileWriter("tf.log", graph=tf.get_default_graph())
-    return t_init, t_fit, t_pred
-
+    ABOpt.log_graph('graph')    
 
 if __name__ == '__main__':
     test()
