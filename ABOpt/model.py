@@ -13,7 +13,7 @@ class ABOptimizer:
         (min, max) pairs for each dimension.
     '''
     
-    def __init__(self, bounds):
+    def __init__(self, bounds, length_scale=None, const=1):
         self.tf_dtype = tf.float64
         self.bounds = np.array(bounds).reshape(-1,2)   # Bounds is assumed to be dx2
         self.D = self.bounds.shape[0]
@@ -24,9 +24,11 @@ class ABOptimizer:
     
         self.tf = {}             # Tensorflow Variables
 
+        if length_scale is None:
+            length_scale = np.ones(self.D)
         self.graph = tf.Graph()
         with self.graph.as_default():
-            self.kernel = kernels.RBF(dtype=self.tf_dtype) * kernels.Constant(1,dtype=self.tf_dtype)
+            self.kernel = kernels.RBF(length_scale=length_scale, dtype=self.tf_dtype) * kernels.Constant(1,dtype=self.tf_dtype)
             self._define_graph()
         
     def _define_graph(self):
