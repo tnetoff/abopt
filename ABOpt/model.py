@@ -11,17 +11,23 @@ class ABOptimizer:
     ----------
     bounds : sequence
         (min, max) pairs for each dimension.
+    length_scale : 
+    const :
+    reg_K : boolean
+        If true, adds a small (0.001) regularization constant to K to insure
+        invertability at large length scales
     '''
     
-    def __init__(self, bounds, length_scale=None, const=1):
+    def __init__(self, bounds, length_scale=None, const=1, reg_K=True):
         self.tf_dtype = tf.float64
-        self.bounds = np.array(bounds).reshape(-1,2)   # Bounds is assumed to be dx2
-        self.D = self.bounds.shape[0]
+        self.data     = data_structs.ABData()        
+        self.sigma        = 1
         
-        self.data = data_structs.ABData()        
+        self.bounds = np.array(bounds).reshape(-1,2)   # Bounds is assumed to be dx2
+        self.D      = self.bounds.shape[0]
+                
+        self.reg_K = reg_K
 
-        self.sigma = 1
-    
         self.tf = {}             # Tensorflow Variables
 
         if length_scale is None:
@@ -51,7 +57,9 @@ class ABOptimizer:
         # Define the graph
         #-----------------
         K = self.kernel(self.tf['X'])
-
+        if self.reg_K:
+            K += tf.diag(tf.ones_like(K[:,0]) * 0.001)
+            
         log_prior = -1./2 * tf.matmul(self.tf['f'], tf.matrix_solve_ls(K, self.tf['f']), transpose_a=True)
 
         df = tf.gather(self.tf['f'], self.tf['a']) - tf.gather(self.tf['f'], self.tf['b'])
@@ -126,7 +134,7 @@ class ABOptimizer:
         with tf.Session(graph=self.graph) as sess:
             sess.run(self.tf['init'], feed_dict=feed_dict)
             converged, counter, prev_loss = False, 0, np.inf
-
+            
             while not converged and counter < maxiter:
                 _, loss = sess.run([self.tf['new_f'], self.tf['loss']], feed_dict=feed_dict)
                 counter += 1
@@ -230,7 +238,7 @@ class ABOptimizer:
 def test():
     bounds = np.array([0.,4.],dtype=np.float64)
 
-    ABOpt = ABOptimizer(bounds)
+    ABOpt = ABOptimizer(bounds, length_scale=100)
     
     a = [0,1,2,3]
     b = [1,2,3,4]
