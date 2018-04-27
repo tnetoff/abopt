@@ -238,7 +238,7 @@ class ABOptimizer:
 def test():
     bounds = np.array([0.,4.],dtype=np.float64)
 
-    ABOpt = ABOptimizer(bounds, length_scale=100)
+    ABOpt = ABOptimizer(bounds, length_scale=1)
     
     a = [0,1,2,3]
     b = [1,2,3,4]
