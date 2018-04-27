@@ -12,8 +12,11 @@ class ABOptimizer:
     ----------
     bounds : sequence
         (min, max) pairs for each dimension.
-    length_scale : 
-    const :
+    length_scale : float or array_like
+        Length scale or vector of length scales. If vector, must be length D, 
+        where D is the dimension.
+    const : float
+        Constant variance multiplier
     reg_K : boolean
         If true, adds a small (0.001) regularization constant to K to insure
         invertability at large length scales
@@ -35,10 +38,10 @@ class ABOptimizer:
             length_scale = np.ones(self.D)
         self.graph = tf.Graph()
         with self.graph.as_default():
-            self.kernel = kernels.RBF(length_scale=length_scale, dtype=self.tf_dtype) * kernels.Constant(1,dtype=self.tf_dtype)
-            self._define_graph()
-        
-    def _define_graph(self):
+            self.kernel = kernels.RBF(length_scale=length_scale, dtype=self.tf_dtype, trainable=True)# * kernels.Constant(1,dtype=self.tf_dtype)
+            self._build_graph()
+
+    def _build_graph(self):
         '''
         Defines the computational graph. The graph is composed of two subgraphs,
         one for fitting and the other for predicting
@@ -60,9 +63,9 @@ class ABOptimizer:
         K = self.kernel(self.tf['X'])
         if self.reg_K:
             K += tf.diag(tf.ones_like(K[:,0]) * 0.001)
-            
-        log_prior = -1./2 * tf.matmul(self.tf['f'], tf.matrix_solve_ls(K, self.tf['f']), transpose_a=True)
 
+        log_prior = -0.5 * (tf.matmul(self.tf['f'], tf.matrix_solve_ls(K, self.tf['f']), transpose_a=True))# + tf.linalg.logdet(K))
+        
         df = tf.gather(self.tf['f'], self.tf['a']) - tf.gather(self.tf['f'], self.tf['b'])
         log_liklihood = tf.reduce_sum(tf.log(self._CDF(df/(np.sqrt(2) * self.sigma))))
 
@@ -71,10 +74,8 @@ class ABOptimizer:
 
         # Define Newton-Raphson variables
         #--------------------------------
-        self.tf['H'] = tf.squeeze(tf.hessians(self.tf['loss'], self.tf['f']))
-
-        opt = NewtonRaphsonOptimizer()
-        self.tf['NROpt'] = opt.minimize(self.tf['loss'], var_list=[self.tf['f']])
+        self.tf['H']     = tf.squeeze(tf.hessians(self.tf['loss'], self.tf['f']))
+        self.tf['f_opt'] = NewtonRaphsonOptimizer().minimize(self.tf['loss'], var_list=[self.tf['f']])
         
         # PREDICT GRAPH
         #--------------------------------------------------------------------------
@@ -92,7 +93,58 @@ class ABOptimizer:
         self.tf['mu_pred'] = tf.reshape(tf.matmul(k_Xx, tf.matmul(Kinv, self.tf['f_MAP']), transpose_a=True), [-1])
         self.tf['sigma_pred'] = k_xx + tf.matmul(k_Xx, tf.matmul(S, k_Xx), transpose_a=True)
 
+        if len(self.kernel.hyperparameters) > 0:
+            # HYPERPARAMETER OPTIMIZATION GRAPH
+            # Basically, repeat graph with placeholder f_MAP and H_MAP
+            #-----------------------------------------------------------------------------
+            # Define graph            
+            log_prior_MAP = -0.5 * (tf.matmul(self.tf['f_MAP'], tf.matrix_solve_ls(K, self.tf['f_MAP']), transpose_a=True))
+            df_MAP = tf.gather(self.tf['f_MAP'], self.tf['a']) - tf.gather(self.tf['f_MAP'], self.tf['b'])
+            log_liklihood_MAP = tf.reduce_sum(tf.log(self._CDF(df_MAP/(np.sqrt(2) * self.sigma))))
+            
+            I = tf.eye(tf.shape(K)[0], dtype=self.tf_dtype)            
+            S_f_MAP = -(log_liklihood_MAP + log_prior_MAP)
+            Lambda_f_MAP = tf.squeeze(tf.hessians(-log_liklihood_MAP, self.tf['f_MAP']))
+
+            # Compute the logdet of (I + K*Lambda)
+            #   tf.linalg.logdet only supports hermitian positive def matricies, so cannot use
+            #   tf.linalg.qr doesn't support gradients of None shapes
+            M = I + tf.matmul(K, Lambda_f_MAP)
+            
+            # QR workaround (Ask Andy why this works if you forget)
+            #_, R = tf.linalg.qr(M)
+            #logdet = tf.trace(tf.log(R))
+            
+            # SVD workaround
+            s = tf.linalg.svd(M, compute_uv=False)
+            logdet = tf.reduce_sum(tf.log(s))
+            
+            log_evidence = -S_f_MAP - 0.5*logdet #tf.linalg.logdet(I + tf.matmul(K, Lambda_f_MAP))
+            
+            self.tf['theta_loss'] = -1 * log_evidence
+
+            # Define optimizer
+            #theta_opt = NewtonRaphsonOptimizer(0.1)
+            theta_opt = tf.train.AdamOptimizer(0.1)
+            self.tf['theta_opt'] = theta_opt.minimize(self.tf['theta_loss'],
+                                                      var_list=self.kernel.hyperparameters)
+
+        # Define global variable initializers
         self.tf['init'] = tf.global_variables_initializer()
+
+    def _minimize(self, sess, fetches, feed_dict, args=[], maxiter=1e2, tol=1e-7, verbose=False):
+        '''
+        Minimize fetches. The first element returned must be the loss.
+        '''
+        converged, counter, prev_loss = False, 0, np.inf
+        while not converged and counter < maxiter:
+            loss = sess.run(fetches, feed_dict)[0]
+            counter += 1
+            if (loss == 0) or abs((prev_loss - loss)/loss) < tol:
+                converged = True
+            prev_loss = loss
+            if verbose:
+                print('Iter : {} loss : {}'.format(counter, loss[0,0]))
         
     def observe(self,a,b,r):
         '''
@@ -107,7 +159,7 @@ class ABOptimizer:
         '''
         self.data[a,b] = r
 
-    def fit(self, tol=1e-7, maxiter=1e10):
+    def fit(self, tol=1e-7, maxiter=5e2):
         '''
         Fit the model by MAP estimation
 
@@ -132,21 +184,42 @@ class ABOptimizer:
         feed_dict = {self.tf['X'] : self.data.X,
                      self.tf['a'] : a,
                      self.tf['b'] : b}
-
+        
         with tf.Session(graph=self.graph) as sess:
+            # Init
             sess.run(self.tf['init'], feed_dict=feed_dict)
-            converged, counter, prev_loss = False, 0, np.inf
-            
-            while not converged and counter < maxiter:
-                _, loss = sess.run([self.tf['NROpt'], self.tf['loss']], feed_dict=feed_dict)
-                counter += 1
-                if (loss == 0) or abs((prev_loss - loss)/loss) < tol:
-                    converged = True
-                prev_loss = loss
-                print('Iter : {} loss : {}'.format(counter, loss[0,0]))
 
-            self.f_MAP, self.H_MAP = sess.run([self.tf['f'], self.tf['H']], feed_dict=feed_dict)
+            # Compute fMAP
+            self._minimize(sess, [self.tf['loss'], self.tf['f_opt']], feed_dict)
 
+            # Optimize hyperparameters
+            if len(self.kernel.hyperparameters) > 0:            
+                converged, counter, prev_loss = False, 0, np.inf    
+                while not converged and counter < maxiter:
+                    # Add fMAP to feed_dict
+                    feed_dict[self.tf['f_MAP']] = sess.run(self.tf['f'], feed_dict=feed_dict)
+
+                    # Take a single theta step
+                    _, loss = sess.run([self.tf['theta_opt'], self.tf['theta_loss']],
+                                       feed_dict=feed_dict)                                            
+
+                    # Re-compute fMAP
+                    self._minimize(sess, [self.tf['loss'], self.tf['f_opt']], feed_dict)
+
+                    # Increment counter, check for convergance
+                    counter += 1
+                    if (loss == 0) or abs((prev_loss - loss)/loss) < tol:
+                        converged = True
+                    prev_loss = loss
+
+                    # Verbose
+                    print('  Iter : {} loss : {} scale : {}'.format(counter, loss[0,0], tf.exp(self.kernel.hyperparameters[0]).eval()))
+
+            # Save f_MAP, H_MAP, and theta_MAP
+            self.f_MAP, self.H_MAP, self.theta_MAP = sess.run([self.tf['f'],
+                                                               self.tf['H'],
+                                                               self.kernel.hyperparameters], feed_dict=feed_dict)
+                    
     def predict(self, X, return_std=False, return_cov=False):
         '''
         Compute the predicted mean and covariance at X
@@ -187,12 +260,16 @@ class ABOptimizer:
                    self.tf['H_MAP']  : self.H_MAP}
 
         with tf.Session(graph=self.graph) as sess:
+            sess.run(self.tf['init'], feed_dict=feed_dict)
+            
+            # Re-load hyperparameters
+            for theta, theta_MAP in zip(self.kernel.hyperparameters, self.theta_MAP):
+                theta.load(theta_MAP,sess)
+            
             if not (return_std or return_cov):
-                sess.run(self.tf['init'], feed_dict=feed_dict)
                 mu = sess.run(self.tf['mu_pred'], feed_dict=feed_dict)
                 return mu
             else:
-                sess.run(self.tf['init'], feed_dict=feed_dict)
                 mu, Sigma = sess.run((self.tf['mu_pred'], self.tf['sigma_pred']), feed_dict=feed_dict)
                 ret = (mu,)
                 if return_std:
@@ -217,7 +294,7 @@ class ABOptimizer:
                            mu + sigma,
                            mu - sigma,
                            alpha=0.2, color='C0')
-        ax[1].plot(X, sigma)
+        ax[1].plot(X, mu + sigma)
         plt.show()
 
     def log_graph(self, logdir):
@@ -237,23 +314,29 @@ class ABOptimizer:
         return (1 + tf.erf(x/np.sqrt(2)))/2
 
     
-def test():
-    bounds = np.array([0.,4.],dtype=np.float64)
+def test(N=50, M=10, D=2):
+    def test_func(x, y, sigma=0.1):
+        '''
+        Returns 1 if y is prefered to x, 0 else
+        '''
+        return (np.sum(x**2)+np.random.normal(0,sigma)) > (np.sum(y**2)+np.random.normal(0,sigma))
 
-    ABOpt = ABOptimizer(bounds, length_scale=1)
+    np.random.seed(2)
+    bounds = np.array([[-2.,2.]] * D)
     
-    a = [0,1,2,3]
-    b = [1,2,3,4]
-    r = [1,1,0,0]
+    X = np.random.rand(N,D) * np.diff(bounds).T + bounds[:,0]
+    pairs = [list(np.random.choice(N,2,replace=False)) for i in range(M)]
     
-    for i in range(len(a)):
-        ABOpt.observe(a[i],b[i],r[i])
+    ABOpt = ABOptimizer(bounds, length_scale=2)
+
+    for pair in pairs:
+        a, b = X[pair[0]], X[pair[1]]
+        r = test_func(a,b)
+        ABOpt.observe(a,b,r)
 
     ABOpt.fit()
-    
     ABOpt.plot()
-
     ABOpt.log_graph('graph')    
-
+    
 if __name__ == '__main__':
-    test()
+    test(D=1, M=10)
