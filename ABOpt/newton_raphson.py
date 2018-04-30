@@ -5,22 +5,18 @@ from tensorflow.python.ops import linalg_ops
 from tensorflow.python.ops import tensor_array_ops
 from tensorflow.python.ops import control_flow_ops
 from tensorflow.python.util import nest
-from tensorflow.python.eager import context
 from tensorflow.python.training import optimizer
-from tensorflow.python.training import training_ops
-from tensorflow.python.framework import ops
 from tensorflow.python.framework import dtypes
+from tensorflow.python.training.gradient_descent import GradientDescentOptimizer
 
-class NewtonRaphsonOptimizer(optimizer.Optimizer):
+class NewtonRaphsonOptimizer(GradientDescentOptimizer):
     # Values for gate_Gradients
     GATE_NONE = 0
     GATE_OP = 1
     GATE_GRAPH = 2
-    
-    def __init__(self, learning_rate=1.0,  use_locking=False, name="NewtonRaphson"):
-        super(NewtonRaphsonOptimizer, self).__init__(use_locking, name)
-        self._learning_rate = learning_rate
-        self._learning_rate_tensor = None
+
+    def __init__(self, learning_rate=1.0, use_locking=False, name="NewtonRaphson"):
+        super(NewtonRaphsonOptimizer, self).__init__(learning_rate, use_locking, name)
 
     def compute_gradients(self,
                           loss,
@@ -95,14 +91,4 @@ class NewtonRaphsonOptimizer(optimizer.Optimizer):
         grads_and_vars = list(zip(grads, var_list))
         return grads_and_vars
 
-    def _apply_dense(self, grad, var):
-        return training_ops.apply_gradient_descent(
-            var,
-            math_ops.cast(self._learning_rate_tensor, var.dtype.base_dtype),
-            grad,
-            use_locking=self._use_locking).op
-
-    def _prepare(self):
-        if not context.executing_eagerly() or self._learning_rate_tensor is None:
-            self._learning_rate_tensor = ops.convert_to_tensor(self._learning_rate,
-                                                               name="learning_rate")
+    
