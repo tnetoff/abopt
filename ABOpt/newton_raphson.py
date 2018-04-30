@@ -78,7 +78,8 @@ class NewtonRaphsonOptimizer(GradientDescentOptimizer):
         for i in range(len(var_list)):
             # Reshape gradients, hessian to be [Nx1], [NxN]
             g = array_ops.reshape(grads_and_vars[i][0], [-1,1])
-            H = array_ops.reshape(hessians[i], [g.shape[0], g.shape[0]])
+            shape = [array_ops.shape(g)[0]]*2
+            H = array_ops.reshape(hessians[i], shape)
 
             # Compute (Hinv x g), and reshape to match var
             grad = linalg_ops.matrix_solve_ls(H,g)
