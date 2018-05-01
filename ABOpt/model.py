@@ -2,6 +2,7 @@ import numpy as np
 import tensorflow as tf
 
 from ABOpt import data_structs, kernels
+from ABOpt.newton_raphson import NewtonRaphsonOptimizer
 
 class ABOptimizer:
     '''
@@ -71,9 +72,10 @@ class ABOptimizer:
         # Define Newton-Raphson variables
         #--------------------------------
         self.tf['H'] = tf.squeeze(tf.hessians(self.tf['loss'], self.tf['f']))
-        g = tf.reshape(tf.gradients(self.tf['loss'], self.tf['f'])[0], (-1,1))
-        self.tf['new_f'] = self.tf['f'].assign(self.tf['f'] - tf.matrix_solve_ls(self.tf['H'], g))
 
+        opt = NewtonRaphsonOptimizer()
+        self.tf['NROpt'] = opt.minimize(self.tf['loss'], var_list=[self.tf['f']])
+        
         # PREDICT GRAPH
         #--------------------------------------------------------------------------
         # Define prediction variables
@@ -136,7 +138,7 @@ class ABOptimizer:
             converged, counter, prev_loss = False, 0, np.inf
             
             while not converged and counter < maxiter:
-                _, loss = sess.run([self.tf['new_f'], self.tf['loss']], feed_dict=feed_dict)
+                _, loss = sess.run([self.tf['NROpt'], self.tf['loss']], feed_dict=feed_dict)
                 counter += 1
                 if (loss == 0) or abs((prev_loss - loss)/loss) < tol:
                     converged = True
