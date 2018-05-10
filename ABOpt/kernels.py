@@ -60,13 +60,15 @@ class Product(KernelOperator):
 # Kernels
 #--------------------------------------------------------
 class RBF(Kernel):
-    def __init__(self, length_scale=1.0, length_scale_bounds=(1e-5, 1e5), dtype=tf.float32):
+    def __init__(self, length_scale=1.0, length_scale_bounds=(1e-5, 1e5), dtype=tf.float32, trainable=True):
         self.dtype = dtype
         self.log_length_scale = tf.Variable(np.log(length_scale), dtype=self.dtype)
         self.length_scale_bounds = length_scale_bounds
 
-        self.hyperparameters = [self.log_length_scale]
-
+        self.hyperparameters = []
+        if trainable:
+            self.hyperparameters.append(self.log_length_scale)
+            
     def __call__(self, X, Y=None):
         ls = tf.exp(self.log_length_scale)
         Xs = tf.reduce_sum(tf.square(X/ls),1)
@@ -82,12 +84,14 @@ class RBF(Kernel):
         return tf.exp(-square / 2)
     
 class Constant(Kernel):
-    def __init__(self, const=1.0, const_bounds=(1e-5,1e5), dtype=tf.float32):
+    def __init__(self, const=1.0, const_bounds=(1e-5,1e5), dtype=tf.float32, trainable=True):
         self.dtype = dtype
         self.log_const = tf.Variable(np.log(const), dtype=self.dtype)
         self.const_bounds = const_bounds
 
-        self.hyperparameters = [self.log_const]
+        self.hyperparameters = []
+        if trainable:
+            self.hyperparameters.append(self.log_const)
         
     def __call__(self, X, Y=None):
         if Y is None:
