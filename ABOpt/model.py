@@ -26,7 +26,7 @@ class ABOptimizer:
         of the evidence.
     '''
     
-    def __init__(self, bounds, length_scale=None, reg_K=True, fit_hyperparameters=False):
+    def __init__(self, bounds, length_scale=None, reg_K=True, fit_hyperparameters=True):
         self.tf_dtype = tf.float64
         self.data     = data_structs.ABData()        
         self.sigma        = 1
@@ -223,10 +223,13 @@ class ABOptimizer:
                         converged = True
                     prev_loss = loss
 
+                #import ipdb; ipdb.set_trace()
                 if verbose:
                     print('done. {} iterations ({:.3f}s)'.format(counter, (datetime.now()-t0).total_seconds()))
-                    print('  length scale:  {:.2e}'.format(tf.exp(self.kernel.hyperparameters[0]).eval()))
-                
+
+                    l = tf.exp(self.kernel.hyperparameters[0]).eval()
+                    print('  length scale: ['+' '.join(['{:.2e}'.format(x) for x in l])+']')
+                    
             # Save f_MAP, H_MAP, and theta_MAP
             self.f_MAP, self.H_MAP, self.theta_MAP = sess.run([self.tf['f'],
                                                                self.tf['H'],
@@ -290,25 +293,50 @@ class ABOptimizer:
                     ret += (Sigma,)
                 return ret
 
-    def plot(self, N=100):
+    def plot(self, N=100, block=True, ret_max=False):
         import matplotlib as mpl
         mpl.use('TkAgg')
         import matplotlib.pyplot as plt
+        
+        X_ranges = [np.linspace(self.bounds[i,0], self.bounds[i,1], N) for i in range(self.D)]
 
-        X = np.linspace(self.bounds[0,0], self.bounds[0,1], N)
-        mu, sigma = self.predict(X, return_std=True)
+        if self.D == 1:
+            X = X_ranges[0]
+            mu, sigma = self.predict(X, return_std=True)
+            
+            X.shape = (-1)
+            fig,ax = plt.subplots(2,1,sharex=True)
+            ax[0].scatter(self.data.X, self.f_MAP)
+            ax[0].plot(X, mu)
+            ax[0].fill_between(X,
+                               mu + sigma,
+                               mu - sigma,
+                               alpha=0.2, color='C0')
+            ax[1].plot(X, mu + sigma)
+            plt.tight_layout()
+            
+        if self.D == 2:
+            XX, YY = np.meshgrid(*X_ranges)
+            X = np.hstack((XX.reshape(-1,1), YY.reshape(-1,1)))
+            
+            mu, sigma = self.predict(X, return_std=True)
 
-        X.shape = (-1)
-        fig,ax = plt.subplots(2,1,sharex=True)
-        ax[0].scatter(self.data.X, self.f_MAP)
-        ax[0].plot(X, mu)
-        ax[0].fill_between(X,
-                           mu + sigma,
-                           mu - sigma,
-                           alpha=0.2, color='C0')
-        ax[1].plot(X, mu + sigma)
-        plt.show()
+            mu = mu.reshape(N,N)
+            sigma = sigma.reshape(N,N)
+            
+            fig,ax = plt.subplots(2,1, figsize=(4,6))
+            im0 = ax[0].pcolormesh(XX, YY, mu)
+            plt.colorbar(im0, ax=ax[0])
+                        
+            im1 = ax[1].pcolormesh(XX, YY, sigma)
+            plt.colorbar(im1, ax=ax[1])
+            plt.tight_layout()
 
+        plt.show(block=block)
+
+        if ret_max:
+            return X[np.argmax(mu)]
+            
     def log_graph(self, logdir):
         '''
         Log the TF graph to file.
@@ -338,8 +366,9 @@ def test(N=50, M=10, D=2):
     
     X = np.random.rand(N,D) * np.diff(bounds).T + bounds[:,0]
     pairs = [list(np.random.choice(N,2,replace=False)) for i in range(M)]
+    length_scale = [1] * D
     
-    ABOpt = ABOptimizer(bounds, length_scale=2, fit_hyperparameters=True)
+    ABOpt = ABOptimizer(bounds, length_scale=length_scale, fit_hyperparameters=True)
 
     for pair in pairs:
         a, b = X[pair[0]], X[pair[1]]
@@ -351,4 +380,4 @@ def test(N=50, M=10, D=2):
     ABOpt.log_graph('graph')    
     
 if __name__ == '__main__':
-    test(D=1, M=4)
+    test(D=2, M=50)
