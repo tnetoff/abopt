@@ -15,7 +15,7 @@ class ABOptimizer:
     Parameters
     ----------
     bounds : array_like
-        Nx2 list of min/amx pairs for each dimension.
+        Nx2 list of min/max pairs for each dimension.
     length_scale : float or array_like
         Length scale. If vector, must be length D, where D is the dimension.
     reg_K : boolean
@@ -70,7 +70,7 @@ class ABOptimizer:
         log_prior = -0.5 * tf.matmul(self.tf['f'], tf.matrix_solve_ls(K, self.tf['f']), transpose_a=True)
         
         df = tf.gather(self.tf['f'], self.tf['a']) - tf.gather(self.tf['f'], self.tf['b'])
-        log_liklihood = tf.reduce_sum(tf.log(self._CDF(df/(np.sqrt(2) * self.sigma))))
+        log_liklihood = tf.reduce_sum(tf.log(self._CDF(df)))
 
         log_posterior = log_prior + log_liklihood
         self.tf['loss'] = -1 * log_posterior
@@ -103,7 +103,7 @@ class ABOptimizer:
             # Define graph            
             log_prior_MAP = -0.5 * (tf.matmul(self.tf['f_MAP'], tf.matrix_solve_ls(K, self.tf['f_MAP']), transpose_a=True))
             df_MAP = tf.gather(self.tf['f_MAP'], self.tf['a']) - tf.gather(self.tf['f_MAP'], self.tf['b'])
-            log_liklihood_MAP = tf.reduce_sum(tf.log(self._CDF(df_MAP/(np.sqrt(2) * self.sigma))))
+            log_liklihood_MAP = tf.reduce_sum(tf.log(self._CDF(df_MAP)))
             
             I = tf.eye(tf.shape(K)[0], dtype=self.tf_dtype)            
             S_f_MAP = -(log_liklihood_MAP + log_prior_MAP)
@@ -280,12 +280,15 @@ class ABOptimizer:
             # Re-load hyperparameters
             for theta, theta_MAP in zip(self.kernel.hyperparameters, self.theta_MAP):
                 theta.load(theta_MAP,sess)
+
+            # Predict and store prediction
+            mu, Sigma = sess.run((self.tf['mu_pred'], self.tf['sigma_pred']), feed_dict=feed_dict)
+            self.mu_pred = mu
+            self.Sigma_pred = Sigma
             
             if not (return_std or return_cov):
-                mu = sess.run(self.tf['mu_pred'], feed_dict=feed_dict)
                 return mu
             else:
-                mu, Sigma = sess.run((self.tf['mu_pred'], self.tf['sigma_pred']), feed_dict=feed_dict)
                 ret = (mu,)
                 if return_std:
                     ret += (np.diag(Sigma),)
@@ -295,7 +298,7 @@ class ABOptimizer:
 
     def plot(self, N=100, block=True, ret_max=False):
         import matplotlib as mpl
-        mpl.use('TkAgg')
+#         mpl.use('TkAgg')
         import matplotlib.pyplot as plt
         
         X_ranges = [np.linspace(self.bounds[i,0], self.bounds[i,1], N) for i in range(self.D)]
@@ -351,7 +354,7 @@ class ABOptimizer:
     # Helper Functions
     #------------------------------------------------------
     def _CDF(self,x):
-        return (1 + tf.erf(x/np.sqrt(2)))/2
+        return (1 + tf.erf(x/(np.sqrt(2)*self.sigma)))/2
 
     
 def test(N=50, M=10, D=2):
@@ -359,7 +362,10 @@ def test(N=50, M=10, D=2):
         '''
         Returns 1 if y is prefered to x, 0 else
         '''
-        return (np.sum(x**2)+np.random.normal(0,sigma)) > (np.sum(y**2)+np.random.normal(0,sigma))
+        if (np.sum(x**2)+np.random.normal(0,sigma)) > (np.sum(y**2)+np.random.normal(0,sigma)):
+            return 1 # > is true
+        else:
+            return 0 # > is false
 
     np.random.seed(1)
     bounds = np.array([[-2.,2.]] * D)
