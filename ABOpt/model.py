@@ -1,6 +1,7 @@
 import numpy as np
 import tensorflow as tf
 from datetime import datetime
+from scipy.special import erf
 
 from ABOpt import data_structs, kernels
 from ABOpt.newton_raphson import NewtonRaphsonOptimizer
@@ -28,7 +29,8 @@ class ABOptimizer:
     
     def __init__(self, bounds, length_scale=None, reg_K=True, fit_hyperparameters=True):
         self.tf_dtype = tf.float64
-        self.data     = data_structs.ABData()        
+        self.data     = data_structs.ABData()
+        self.dataObv  = data_structs.ABData() 
         self.sigma        = 1
         
         self.bounds = np.array(bounds).reshape(-1,2)   # Bounds is assumed to be dx2
@@ -70,7 +72,7 @@ class ABOptimizer:
         log_prior = -0.5 * tf.matmul(self.tf['f'], tf.matrix_solve_ls(K, self.tf['f']), transpose_a=True)
         
         df = tf.gather(self.tf['f'], self.tf['a']) - tf.gather(self.tf['f'], self.tf['b'])
-        log_liklihood = tf.reduce_sum(tf.log(self._CDF(df)))
+        log_liklihood = tf.reduce_sum(tf.log(self._CDF(df/(np.sqrt(2) * self.sigma))))
 
         log_posterior = log_prior + log_liklihood
         self.tf['loss'] = -1 * log_posterior
@@ -103,7 +105,7 @@ class ABOptimizer:
             # Define graph            
             log_prior_MAP = -0.5 * (tf.matmul(self.tf['f_MAP'], tf.matrix_solve_ls(K, self.tf['f_MAP']), transpose_a=True))
             df_MAP = tf.gather(self.tf['f_MAP'], self.tf['a']) - tf.gather(self.tf['f_MAP'], self.tf['b'])
-            log_liklihood_MAP = tf.reduce_sum(tf.log(self._CDF(df_MAP)))
+            log_liklihood_MAP = tf.reduce_sum(tf.log(self._CDF(df_MAP/(np.sqrt(2) * self.sigma))))
             
             I = tf.eye(tf.shape(K)[0], dtype=self.tf_dtype)            
             S_f_MAP = -(log_liklihood_MAP + log_prior_MAP)
@@ -235,7 +237,7 @@ class ABOptimizer:
                                                                self.tf['H'],
                                                                self.kernel.hyperparameters], feed_dict=feed_dict)
                     
-    def predict(self, X, return_std=False, return_cov=False):
+    def predict(self, X, return_std=False, return_cov=False, observe=False):
         '''
         Compute the predicted mean and covariance at X
         
@@ -269,10 +271,16 @@ class ABOptimizer:
         X.shape = (-1, self.D) # ensure 2D
 
         # Newton-Raphson Recursion
-        feed_dict={self.tf['X']      : self.data.X,
-                   self.tf['X_pred'] : X,
-                   self.tf['f_MAP']  : self.f_MAP,
-                   self.tf['H_MAP']  : self.H_MAP}
+        if observe:
+            feed_dict={self.tf['X']      : self.dataObv.X,
+                       self.tf['X_pred'] : X,
+                       self.tf['f_MAP']  : self.f_MAPobv,
+                       self.tf['H_MAP']  : self.H_MAPobv}
+        else:
+            feed_dict={self.tf['X']      : self.data.X,
+                       self.tf['X_pred'] : X,
+                       self.tf['f_MAP']  : self.f_MAP,
+                       self.tf['H_MAP']  : self.H_MAP}
 
         with tf.Session(graph=self.graph) as sess:
             sess.run(self.tf['init'], feed_dict=feed_dict)
@@ -281,24 +289,23 @@ class ABOptimizer:
             for theta, theta_MAP in zip(self.kernel.hyperparameters, self.theta_MAP):
                 theta.load(theta_MAP,sess)
 
-            # Predict and store prediction
-            mu, Sigma = sess.run((self.tf['mu_pred'], self.tf['sigma_pred']), feed_dict=feed_dict)
-            self.mu_pred = mu
-            self.Sigma_pred = Sigma
-            
             if not (return_std or return_cov):
+                mu = sess.run(self.tf['mu_pred'], feed_dict=feed_dict)
                 return mu
             else:
+                mu, Sigma = sess.run((self.tf['mu_pred'], self.tf['sigma_pred']), feed_dict=feed_dict)
                 ret = (mu,)
                 if return_std:
-                    ret += (np.diag(Sigma),)
+                    ret += (np.sqrt(np.diag(Sigma)),)
                 if return_cov:
                     ret += (Sigma,)
                 return ret
 
-    def plot(self, N=100, block=True, ret_max=False):
+    def plot(self, N=100, block=True, ret_max=False, surface2D=False, xNhl=None):
         import matplotlib as mpl
 #         mpl.use('TkAgg')
+        if surface2D:
+            from mpl_toolkits.mplot3d import Axes3D
         import matplotlib.pyplot as plt
         
         X_ranges = [np.linspace(self.bounds[i,0], self.bounds[i,1], N) for i in range(self.D)]
@@ -309,13 +316,21 @@ class ABOptimizer:
             
             X.shape = (-1)
             fig,ax = plt.subplots(2,1,sharex=True)
-            ax[0].scatter(self.data.X, self.f_MAP)
-            ax[0].plot(X, mu)
+            ax[0].set_title('Predicted $\mu$ and $\sigma$ over Test Space')
+            if xNhl is None:
+                ax[0].scatter(self.data.X, self.f_MAP, color='C1')
+            else:
+                ax[0].scatter(self.data.X[:-xNhl], self.f_MAP[:-xNhl], color='C1')
+                ax[0].scatter(self.data.X[-xNhl:], self.f_MAP[-xNhl:], s=100., c='C3', marker='*', zorder=10)
+            ax[0].plot(X, mu, color='C1', label='$\mu$')
             ax[0].fill_between(X,
                                mu + sigma,
                                mu - sigma,
                                alpha=0.2, color='C0')
-            ax[1].plot(X, mu + sigma)
+            ax[0].legend(loc='best')
+            ax[1].plot(X, mu + sigma, color='C0', label='$\mu + \sigma$')
+            ax[1].legend(loc='best')
+            ax[1].set_xlabel('Test Space')
             plt.tight_layout()
             
         if self.D == 2:
@@ -326,19 +341,265 @@ class ABOptimizer:
 
             mu = mu.reshape(N,N)
             sigma = sigma.reshape(N,N)
-            
-            fig,ax = plt.subplots(2,1, figsize=(4,6))
-            im0 = ax[0].pcolormesh(XX, YY, mu)
-            plt.colorbar(im0, ax=ax[0])
-                        
-            im1 = ax[1].pcolormesh(XX, YY, sigma)
-            plt.colorbar(im1, ax=ax[1])
+
+            if surface2D:
+                fig = plt.figure(figsize=(8,7))
+                ax00 = fig.add_subplot(221)
+                ax00.set_title('Predicted $\mu$ over Test Space')
+                im0 = ax00.pcolormesh(XX, YY, mu)
+                ax00.set_xlabel('Test Space (1st dim)')
+                ax00.set_ylabel('Test Space (2nd dim)')
+                plt.colorbar(im0, ax=ax00)
+
+                ax01 = fig.add_subplot(222, projection='3d')
+                ax01.set_title('Predicted $\mu$ over Test Space')
+                ax01.plot_surface(XX, YY, mu, color='C1')
+                ax01.set_xlabel('Test Space (1st dim)')
+                ax01.set_ylabel('Test Space (2nd dim)')
+
+                ax10 = fig.add_subplot(223)
+                ax10.set_title('Predicted $\sigma$ over Test Space')
+                im1 = ax10.pcolormesh(XX, YY, sigma)
+                ax10.set_xlabel('Test Space (1st dim)')
+                ax10.set_ylabel('Test Space (2nd dim)')
+                plt.colorbar(im1, ax=ax10)
+
+                ax11 = fig.add_subplot(224, projection='3d')
+                ax11.set_title('Predicted $\sigma$ over Test Space')
+                ax11.plot_surface(XX, YY, sigma, color='C0')
+                ax11.set_xlabel('Test Space (1st dim)')
+                ax11.set_ylabel('Test Space (2nd dim)')
+            else:
+                fig,ax = plt.subplots(2,1, figsize=(4.25,7))
+                ax[0].set_title('Predicted $\mu$ over Test Space')
+                im0 = ax[0].pcolormesh(XX, YY, mu)
+                ax[0].set_xlabel('Test Space (1st dim)')
+                ax[0].set_ylabel('Test Space (2nd dim)')
+                plt.colorbar(im0, ax=ax[0])
+
+                ax[1].set_title('Predicted $\sigma$ over Test Space')
+                im1 = ax[1].pcolormesh(XX, YY, sigma)
+                ax[1].set_xlabel('Test Space (1st dim)')
+                ax[1].set_ylabel('Test Space (2nd dim)')
+                plt.colorbar(im1, ax=ax[1])
             plt.tight_layout()
 
         plt.show(block=block)
 
         if ret_max:
             return X[np.argmax(mu)]
+
+    def observeFit(self, xTest, xComp, outPred, tol=1e-7, maxiter=5e2, verbose=True):
+        '''
+
+        '''
+        # Create observe copy of data struct
+        self.dataObv.X = self.data.X.copy()
+        self.dataObv.pairs = self.data.pairs.copy()
+        self.dataObv.ranks = self.data.ranks.copy()
+
+        # Observe x_test and x_comp comparison, with preference per outcome prediction method
+        if outPred == 'direct':
+            self.dataObv[xTest,xComp] = 0
+            pref = 0
+        elif outPred == 'determ':
+            muTC = self.predict(np.vstack((xTest,xComp))) # use Observe=False
+            f_xTest = muTC[0]
+            f_xComp = muTC[1]
+            Zi = (f_xTest - f_xComp)/(np.sqrt(2.)*self.sigma)
+            p = 0.5 * (1. + erf(Zi/np.sqrt(2.)))
+            if p >= 0.5:
+                self.dataObv[xTest,xComp] = 0
+                pref = 0
+            else:
+                self.dataObv[xTest,xComp] = 1
+                pref = 1
+        elif outPred == 'determOpp': # gives opposite prediction of 'determ'
+            muTC = self.predict(np.vstack((xTest,xComp))) # use Observe=False
+            f_xTest = muTC[0]
+            f_xComp = muTC[1]
+            Zi = (f_xTest - f_xComp)/(np.sqrt(2.)*self.sigma)
+            p = 0.5 * (1. + erf(Zi/np.sqrt(2.)))
+            if p >= 0.5:
+                self.dataObv[xTest,xComp] = 1
+                pref = 1
+            else:
+                self.dataObv[xTest,xComp] = 0
+                pref = 0
+
+        # Create a,b for tf feed_dict 
+        pairs = np.array(self.dataObv.pairs)
+        aObv, bObv = [], []
+        for i in range(pairs.shape[0]):
+            if self.dataObv.ranks[i] == 0:
+                aObv.append(pairs[i,0])
+                bObv.append(pairs[i,1])
+            else:
+                aObv.append(pairs[i,1])
+                bObv.append(pairs[i,0])
+        
+        # Newton-Raphson Recursion
+        feed_dict = {self.tf['X'] : self.dataObv.X,
+                     self.tf['a'] : aObv,
+                     self.tf['b'] : bObv}
+        
+        with tf.Session(graph=self.graph) as sess:
+            # Init
+            sess.run(self.tf['init'], feed_dict=feed_dict)
+
+            # Compute observe fMAP
+            if verbose: print('fitting observe fMAP...', end=' ', flush=True)
+            iters, dt = self._minimize(sess, [self.tf['loss'], self.tf['f_opt']], feed_dict)
+            if verbose: print('done. {} iterations ({:.3f}s)'.format(iters, dt))
+                    
+            # Save observe f_MAP, observe H_MAP
+            self.f_MAPobv, self.H_MAPobv = sess.run([self.tf['f'],self.tf['H']], feed_dict=feed_dict)
+
+        return pref
+
+    def optXn_simple(self, XtestSp, xnN, costFun, outcomePred, plotXn=False, printStep=False):
+        '''
+
+        '''
+
+        XtestSp = XtestSp.copy().reshape(-1, self.D) # ensure 2D test space
+        XtestList = XtestSp.tolist()
+
+        # Initial fit and prediction over X test space
+        X0 = self.data.X.copy()
+        pairs0 = self.data.pairs.copy()
+        ranks0 = self.data.ranks.copy()
+        fmap0 = self.f_MAP.copy()
+        mu0, sigma0 = self.predict(XtestSp,return_std=True)
+
+        # Setup alternating outcomePred, if user gives list ['out1','out2',ratio12]
+        if type(outcomePred) == list:
+            out1 = outcomePred[0]
+            out2 = outcomePred[1]
+            outRatio = outcomePred[2]
+            out1ct = 0
+            opAlt = True
+        else:
+            opAlt = False
+
+        # xN loop
+        t0 = datetime.now()
+        for xn in range(xnN):
+
+            if plotXn == True:
+                print('xN iteration %d:\n'%(xn+1))
+
+            # Select x_comp
+            X = self.data.X.copy()
+            if costFun == 'maxMean' or costFun == 'maxDiff':
+                fmap = self.f_MAP.copy()
+                x_comp = X[fmap.argmax()]
+            elif costFun == 'minUnc':
+                _,sigmap = self.predict(np.array(X),return_std=True)
+                x_comp = X[sigmap.argmin()]
+            elif costFun == 'minUncMax':
+                _,sigmap = self.predict(np.array(X),return_std=True)
+                x_comp = X[sigmap.argmax()]
+
+            # Alternate outcome prediction, if required
+            if opAlt == True:
+                if out1ct == outRatio:
+                    outcomePred = out2
+                    out1ct = 0
+                else:
+                    outcomePred = out1
+                    out1ct += 1
+
+            # Test space grid stepping loop
+            Xgrid = [x for x in XtestList if x not in X]
+            x_steps = []
+
+            tstep = datetime.now()
+            for x_step in Xgrid:
+
+                # Observe the Updated fit for comparing x_step to x_comp
+                pref = self.observeFit(x_step,x_comp,outcomePred,verbose=False)
+
+                # Calculate cost for observed Updated fit and prediction over X test space
+                if costFun == 'maxMean':
+                    means = self.predict(XtestSp,observe=True)
+                    cost = means.max()
+                elif costFun == 'maxDiff':
+                    means = self.predict(XtestSp,observe=True)
+                    f_xstep = means[XtestList.index(x_step)]
+                    f_xcomp = means[XtestList.index(x_comp)]
+                    cost = f_xstep - f_xcomp
+                elif costFun == 'minUnc' or costFun == 'minUncMax':
+                    _,stds = self.predict(XtestSp,return_std=True,observe=True)
+                    cost = np.sum(stds)
+
+                # Store step observation results
+                x_steps.append([x_step,pref,cost])
+
+                # Print step observation results, if user requests
+                if printStep == True:
+                    if len(x_steps) == 1:
+                        print('Test space grid stepping  [costFunc: %s, outPred: %s]'%(costFun,outcomePred))
+                    print('step time: %.2f'%((datetime.now()-tstep).total_seconds()),
+                          '- X_step:',np.array(x_step, dtype=np.float32),
+                          'X_comp:',np.array(x_comp, dtype=np.float32),
+                          '- pref:',np.array([x_step,x_comp][pref], dtype=np.float32),
+                          '- cost: %.3f'%(cost))
+                    tstep = datetime.now()
+            if printStep == True:
+                print()
+
+            # Determine step with best observed results
+            costs = np.array([st[2] for st in x_steps])
+
+            if costFun == 'maxMean' or costFun == 'maxDiff':
+                bestInd = costs.argmax()
+            elif costFun == 'minUnc' or costFun == 'minUncMax':
+                bestInd = costs.argmin()
+
+            bestXstep = x_steps[bestInd][0]
+            bestPref = x_steps[bestInd][1]
+
+            # Update fit to the best step and prediction over X test space
+            self.observe(bestXstep,x_comp,bestPref)
+            self.fit(verbose=False)
+
+            # Plot and print Updated fit, if user requests or last xN loop
+            if xn == (xnN-1) or plotXn == True:
+                self.plot(block=False,xNhl=(xn+1))
+
+                print('-- Initial fit and prediction over test space --')
+                print('X:',*[np.array(x,dtype=np.float32) for x in X0])
+                print('Pairs:',*[p for p in pairs0])
+                print('Ranks:',*[r for r in ranks0])
+                if costFun == 'maxMean' or costFun == 'maxDiff':
+                    mmax = mu0.max()
+                    xmmaxi = np.argwhere(mu0 == mmax)[0][0]
+                    print('Test space prediction: max mean = %.3f at X ='%(mmax),
+                          XtestSp[xmmaxi].astype(np.float32))
+                elif costFun == 'minUnc' or costFun == 'minUncMax':
+                    stds_sum = np.sum(sigma0)
+                    print('Test space prediction: sum of std devs = %.3f'%(stds_sum))
+
+                print('\n-- Updated fit and prediction over test space --')
+                print('X:',*[np.array(x,dtype=np.float32) for x in self.data.X])
+                print('Pairs:',*[p for p in self.data.pairs])
+                print('Ranks:',*[r for r in self.data.ranks])
+                if costFun == 'maxMean' or costFun == 'maxDiff':
+                    mu = self.predict(XtestSp)
+                    mmax = mu.max()
+                    xmmaxi = np.argwhere(mu == mmax)[0][0]
+                    print('Test space prediction: max mean = %.3f at X ='%(mmax),
+                          XtestSp[xmmaxi].astype(np.float32))
+                elif costFun == 'minUnc' or costFun == 'minUncMax':
+                    mu, sigma = self.predict(XtestSp, return_std=True)
+                    stds_sum = np.sum(sigma)
+                    print('Test space prediction: sum of std devs = %.3f'%(stds_sum))
+                print('\n')
+
+
+        print('Total run time: %.1f sec'%((datetime.now()-t0).total_seconds()))
+
             
     def log_graph(self, logdir):
         '''
@@ -354,7 +615,7 @@ class ABOptimizer:
     # Helper Functions
     #------------------------------------------------------
     def _CDF(self,x):
-        return (1 + tf.erf(x/(np.sqrt(2)*self.sigma)))/2
+        return (1 + tf.erf(x/np.sqrt(2)))/2
 
     
 def test(N=50, M=10, D=2):
