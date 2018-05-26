@@ -1,5 +1,6 @@
 from setuptools import setup, find_packages
 import re
+import unittest
 
 # Read version from __init__.py
 with open('ABOpt/__init__.py', 'r') as file:
@@ -19,5 +20,6 @@ setup(name             = 'ABOpt',
       packages         = ['ABOpt'],
       install_requires = ['numpy',
                           'tensorflow'],
-      python_requires  = '>3'
+      python_requires  = '>3',
+      test_suite = 'tests',
 )
