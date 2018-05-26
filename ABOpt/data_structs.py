@@ -38,7 +38,7 @@ class ABData:
 
     def __next__(self):
         self.iter_ind += 1
-        if self.iter_ind >= self.M-1:
+        if self.iter_ind >= self.M:
             raise StopIteration
         return (self.X[self.pairs[self.iter_ind][0]],
                 self.X[self.pairs[self.iter_ind][1]],
