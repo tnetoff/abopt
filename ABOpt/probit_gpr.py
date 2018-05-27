@@ -167,14 +167,19 @@ class ProbitGPR:
 
         Parameters
         ----------
-        data : ABOpt data structure
-            Structure containing comparison points and outcomes
+        data : ABOpt data structure OR (a, b, r) tuple
+            Data structure containing comparison points and ranks OR
+            tuple of lists of comparison points (a,b) and ranks (r)
         tol : float, optional
             Relative error in MAP estimation for termination
         maxiter : int, optional
             Maximum number of iterations to perform. 
         '''
-        self.data = data
+        if isinstance(data, data_structs.ABData):
+            self.data = data
+        else:
+            self.data = data_structs.ABData()
+            self.data[data[0], data[1]] = data[2]
         
         pairs = np.array(self.data.pairs)
         a, b = [], []
