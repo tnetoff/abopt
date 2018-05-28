@@ -98,3 +98,43 @@ Since ABOpt is designed as a package, imports wont work properly unless it is in
    ```
    
 Thats it!
+
+## Windows
+### Git for Windows (GitBash)
+
+1. Download and install [Git for Windows](https://gitforwindows.org/).
+
+Git for Windows comes with **GitBash**. GitBash acts like a regular bash shell, from which you can use `git`.
+* You can use `git` from the windows command prompt, but the command prompt can be awkward to use
+
+### Install Python
+
+1. Download and install [Python3 for Windows here](https://www.python.org/downloads/windows/).  
+    Make sure you install the 64 bit version. Direct link to [Python 3.6.5 64bit](https://www.python.org/ftp/python/3.6.5/python-3.6.5-amd64.exe).
+1. Run the installer  
+   * Be sure to check the box 'Add to path' so you can launch it from the command prompt.
+
+### Open GitBash, and continue with installation
+1. Pip install `virtualenv`
+2. Continue with [ABOpt installation](#installing abopt)
+     * Activate Virtual Environemnts is slightly different on Windows:  
+
+   A few differences:  
+    
+     * From gitbash: `source pyenv/Scripts/activate`
+     * From the Command Prompt: `pyenv\Scripts\activate`
+
+## Spyder
+
+[Spyder](https://pythonhosted.org/spyder/) is a Python IDE that you may find useful. If you `pip install spyder` in your python virtual environment, then it will launch with that virtual environment as the interpreter, and all your installed packages will be available to you.
+
+1. Install
+   
+   ```shell
+   pip install spyder
+   ```
+   
+2. Run
+   
+   * Windows: `spyder3.exe`
+   * OSX/Unix: `spyder`
