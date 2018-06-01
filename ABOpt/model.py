@@ -303,7 +303,7 @@ class ABOptimizer:
 
     def plot(self, N=100, block=True, ret_max=False, surface2D=False, xNhl=None):
         import matplotlib as mpl
-#         mpl.use('TkAgg')
+        mpl.use('TkAgg')
         if surface2D:
             from mpl_toolkits.mplot3d import Axes3D
         import matplotlib.pyplot as plt
@@ -392,7 +392,24 @@ class ABOptimizer:
     def observeFit(self, xTest, xComp, outPred, tol=1e-7, maxiter=5e2, verbose=True):
         '''
 
+        Parameters
+        ----------
+        xTest : array_like
+            Test point
+        xComp : array_like
+            Comparison point
+        outPred : str
+            Method for determining winner of comparison
+        tol : float
+        maxiter : float
+        verbose : bool
+        
+        Returns
+        -------
+        pref : int
+            Preference between test and comparison points
         '''
+        
         # Create observe copy of data struct
         self.dataObv.X = self.data.X.copy()
         self.dataObv.pairs = self.data.pairs.copy()
@@ -457,9 +474,28 @@ class ABOptimizer:
 
         return pref
 
-    def optXn_simple(self, XtestSp, xnN, costFun, outcomePred, plotXn=False, printStep=False):
+    def optXn_simple(self, XtestSp, xnN, costFun='maxDiff', outcomePred='determ', plotXn=False, printStep=False):
         '''
+        Determine next N optimal points to sample
 
+        Parameters
+        ----------
+        XtestSp : array_like
+            List or array of potential test points
+        xnN : int
+            Number of new points
+        costFun : str {'maxMean', 'maxDiff', 'minUnc', 'minUncMax'}
+            Cost function used to determin next N points.
+        outcomePred : str {'direct', 'determ', 'determOpp'}
+            How the winner of the comparison points is determined
+        plotXn : bool
+            If true, plots the update surface as it goes
+        printStep : 
+            If true, prints every single comparison
+
+        Returns
+        -------
+        
         '''
 
         XtestSp = XtestSp.copy().reshape(-1, self.D) # ensure 2D test space
@@ -635,7 +671,7 @@ def test(N=50, M=10, D=2):
     pairs = [list(np.random.choice(N,2,replace=False)) for i in range(M)]
     length_scale = [1] * D
     
-    ABOpt = ABOptimizer(bounds, length_scale=length_scale, fit_hyperparameters=True)
+    ABOpt = ABOptimizer(bounds, length_scale=length_scale, fit_hyperparameters=False)
 
     for pair in pairs:
         a, b = X[pair[0]], X[pair[1]]
@@ -643,8 +679,18 @@ def test(N=50, M=10, D=2):
         ABOpt.observe(a,b,r)
 
     ABOpt.fit()
-    ABOpt.plot()
-    ABOpt.log_graph('graph')    
+
+    XtestSp     = np.linspace(bounds[0,0], bounds[0,1], 12).reshape(-1,D)
+    XtestSp     = np.vstack((np.array(ABOpt.data.X), XtestSp))
+    xnN         = 4
+    costFun     = 'maxDiff'
+    outcomePred = 'determ'
+    printStep   = True
+    
+    ABOpt.optXn_simple(XtestSp, xnN, costFun=costFun, outcomePred=outcomePred, printStep=printStep)
+    
+    #ABOpt.plot()
+    #ABOpt.log_graph('graph')    
     
 if __name__ == '__main__':
-    test(D=2, M=50)
+    test(D=1, M=20)
