@@ -31,12 +31,15 @@ class ABOptimizer:
         #HEAD
         #self.tf_dtype = tf.float64
         #self.dataObv  = data_structs.ABData() 
-        #self.sigma        = 1
-        #DEV
+        #self.sigma    = 1
+        
         self.data     = data_structs.ABData()
-        #END
-
-        self.pGPR = ProbitGPR(D=self.D)
+        
+        self.bounds = np.array(bounds).reshape(-1,2)   # Bounds is assumed to be dx2
+        self.D      = self.bounds.shape[0]
+        
+        self.pGPR = ProbitGPR(D=self.D,
+                              fit_hyperparameters=fit_hyperparameters)
 
     def observe(self,a,b,r):
         '''
@@ -63,74 +66,6 @@ class ABOptimizer:
             Maximum number of iterations to perform. 
         '''
         self.pGPR.fit(self.data)
-
-    # Depreciated
-    # Looks like Tyler used it wtih the 'observe' flag
-    
-    def predict(self, X, return_std=False, return_cov=False, observe=False):
-        '''
-        Compute the predicted mean and covariance at X
-        
-        Parameters
-        ----------
-        X : array-like
-            NxD array of query points
-        return_std : bool, default: False
-            If True, the standard-deviation of the predictive distribution
-            at `X` is returned along with the mean
-        return_cov : bool, default: False
-            If True, the covariance of the joint predictive distribution
-            at `X` is returned along with the mean
-
-        Returns
-        -------
-        mean : (N,) array 
-            Mean of the predictive distribution at `X`
-        std : (N,) array
-            Standard deviation of the predictive distribution at `X`. Only
-            returned when `return_std` is true.
-        cov : (N,N) array
-            Covariance of the joint predictive distribution at `X`. Only
-            returned when `return_std` is true.
-        '''
-
-        #################################################################
-        # Need to figure out how to only compute the diag for return_std
-        #################################################################
-        
-        X.shape = (-1, self.D) # ensure 2D
-
-        # Newton-Raphson Recursion
-        if observe:
-            feed_dict={self.tf['X']      : self.dataObv.X,
-                       self.tf['X_pred'] : X,
-                       self.tf['f_MAP']  : self.f_MAPobv,
-                       self.tf['H_MAP']  : self.H_MAPobv}
-        else:
-            feed_dict={self.tf['X']      : self.data.X,
-                       self.tf['X_pred'] : X,
-                       self.tf['f_MAP']  : self.f_MAP,
-                       self.tf['H_MAP']  : self.H_MAP}
-
-        with tf.Session(graph=self.graph) as sess:
-            sess.run(self.tf['init'], feed_dict=feed_dict)
-            
-            # Re-load hyperparameters
-            for theta, theta_MAP in zip(self.kernel.hyperparameters, self.theta_MAP):
-                theta.load(theta_MAP,sess)
-
-            if not (return_std or return_cov):
-                mu = sess.run(self.tf['mu_pred'], feed_dict=feed_dict)
-                return mu
-            else:
-                mu, Sigma = sess.run((self.tf['mu_pred'], self.tf['sigma_pred']), feed_dict=feed_dict)
-                ret = (mu,)
-                if return_std:
-                    ret += (np.sqrt(np.diag(Sigma)),)
-                if return_cov:
-                    ret += (Sigma,)
-                return ret
-    
 
     #def plot(self, N=100, block=True, ret_max=False):                          # dev
     def plot(self, N=100, block=True, ret_max=False, surface2D=False, xNhl=None): # optNx
@@ -329,17 +264,44 @@ class ABOptimizer:
         -------
         
         '''
+        def get_x_compare(X, costFun):
+            '''
+            Returns comparison point
 
-        XtestSp = XtestSp.copy().reshape(-1, self.D) # ensure 2D test space
+            Parameters
+            ----------
+            data : ABData object
+                AB data structure containing past observations
+            costFun : str
+                Method used for selecting comparison point
+
+            Returns
+            -------
+            x_comp : np.array
+                Comparison point
+            '''
+            mu, sigma = self.pGPR.predict(X, return_std=True)
+            
+            if costFun == 'maxMean' or costFun == 'maxDiff':
+                x_comp = X[mu.argmax()]  #data.X[fmap.argmax()]
+
+            elif costFun == 'minUnc':
+                x_comp = X[sigma.argmin()] #data.X[sigmap.argmin()]
+
+            elif costFun == 'minUncMax':
+                x_comp = X[sigma.argmax()] #data.X[sigmap.argmax()]
+
+            return x_comp
+        
+        XtestSp = XtestSp.reshape(-1, self.D) # ensure 2D test space
         XtestList = XtestSp.tolist()
-
-        # Initial fit and prediction over X test space
-        X0 = self.data.X.copy()
-        pairs0 = self.data.pairs.copy()
-        ranks0 = self.data.ranks.copy()
-        fmap0 = self.f_MAP.copy()
-        mu0, sigma0 = self.predict(XtestSp,return_std=True)
-
+        
+        X0          = self.pGPR.data.X.copy()
+        pairs0      = self.pGPR.data.pairs.copy()
+        ranks0      = self.pGPR.data.ranks.copy()
+        fmap0       = self.pGPR.f_MAP.copy()
+        mu0, sigma0 = self.pGPR.predict(XtestSp, return_std=True)
+        
         # Setup alternating outcomePred, if user gives list ['out1','out2',ratio12]
         if type(outcomePred) == list:
             out1 = outcomePred[0]
@@ -357,18 +319,8 @@ class ABOptimizer:
             if plotXn == True:
                 print('xN iteration %d:\n'%(xn+1))
 
-            # Select x_comp
-            X = self.data.X.copy()
-            if costFun == 'maxMean' or costFun == 'maxDiff':
-                fmap = self.f_MAP.copy()
-                x_comp = X[fmap.argmax()]
-            elif costFun == 'minUnc':
-                _,sigmap = self.predict(np.array(X),return_std=True)
-                x_comp = X[sigmap.argmin()]
-            elif costFun == 'minUncMax':
-                _,sigmap = self.predict(np.array(X),return_std=True)
-                x_comp = X[sigmap.argmax()]
-
+            _x_comp = get_x_compare(self.pGPR.data.X, costFun)
+            
             # Alternate outcome prediction, if required
             if opAlt == True:
                 if out1ct == outRatio:
@@ -378,8 +330,9 @@ class ABOptimizer:
                     outcomePred = out1
                     out1ct += 1
 
+            import ipdb; ipdb.set_trace()
             # Test space grid stepping loop
-            Xgrid = [x for x in XtestList if x not in X]
+            Xgrid = [x for x in XtestList if x not in self.pGPR.data.X]
             x_steps = []
 
             tstep = datetime.now()
@@ -468,6 +421,161 @@ class ABOptimizer:
 
         print('Total run time: %.1f sec'%((datetime.now()-t0).total_seconds()))
           
+
+    def optXn(self, x_test, N, cost_function='maxDiff', predict_method='determ', data=None):
+        '''
+        Recursively computes N points for future testing.
+        '''
+        def get_x_compare(data, cost_function):
+            '''
+            Returns comparison point
+
+            Parameters
+            ----------
+            data : ABData object
+                AB data structure containing past observations
+            cost_function : str {'maxMean', 'maxDiff', 'minUnc', 'minUncMax'}
+                Method used for selecting comparison point
+
+            Returns
+            -------
+            x_compare : np.array
+                Comparison point
+            '''
+            mu, sigma = self.pGPR.predict(data.X, return_std=True)
+            
+            if cost_function == 'maxMean' or cost_function == 'maxDiff':
+                x_compare = data.X[mu.argmax()]  #data.X[fmap.argmax()]
+
+            elif cost_function == 'minUnc':
+                x_compare = data.X[sigma.argmin()] #data.X[sigmap.argmin()]
+
+            elif cost_function == 'minUncMax':
+                x_compare = data.X[sigma.argmax()] #data.X[sigmap.argmax()]
+
+            return x_compare
+
+        def predict_outcome(x_test, x_compare, predict_method):
+            '''
+            Predicts outcome between x_test and x_compare.
+
+            Parameters
+            ----------
+            x_test, x_compare : array_like
+                Test and compare points, 1xD arrays
+            method : str, {'direct', 'determ', 'determOpp'}
+                Method used to predict outcome
+            
+            Returns
+            -------
+            pref : int
+                Preference indicator (0 for x_test, 1 for x_compare)
+            '''
+            if predict_method == 'direct':
+                pref = 0
+            elif predict_method == 'determ' or predict_method == 'determOpp':
+                mu_test, mu_compare = self.pGPR.predict(np.vstack((x_test, x_compare)))
+                pref = mu_compare > mu_test
+
+                if predict_method == 'determOpp':
+                    pref = not pref
+
+                pref = 1 * pref # Convert pref to 0/1
+                
+            return pref
+
+        def compute_cost(data, x_test, x_compare, cost_function):
+            '''
+            Computes the cost of a given test point after fitting
+            
+            Parameters
+            ----------
+            data : ABData object
+                Comparison data object
+            x_test, x_compare : array_like
+                Test and comparison points, 1xD arrays
+            cost_function : str
+                Cost function
+
+            Returns
+            -------
+            cost : float
+                Cost associated with x_test
+            '''
+            # TODO
+            # NEED TO MAKE THIS INCLUDE X AND X_TEST!
+            if cost_function == 'maxMean':
+                mu = self.pGPR.predict(data.X)
+                cost = mu.max()
+
+            elif cost_function == 'maxDiff':
+                mu_test, mu_compare = self.pGPR.predict(np.vstack((x_test, x_compare)))
+                cost = mu_test - mu_compare
+
+            elif cost_function == 'minUnc' or cost_function == 'minUncMax':
+                _, sigma = self.pGPR.predict(data.X, return_std=True)
+                cost = np.sum(sigma)
+
+            return cost
+
+
+        if N <= 0:
+            return np.empty((0, self.D))
+
+        # Make x_test a 2D list of lists
+        x_test = np.array(x_test).reshape(-1, self.D)
+        
+        # if data==None, copy self.data,
+        # else, re-fit the pGPR to the new data 
+        if data is None:
+            data = self.data.copy()
+        else:
+            self.pGPR.fit(data, fix_hyperparameters=True)
+
+        # Get x_comp
+        x_compare = get_x_compare(data, cost_function)
+
+        # Loop over x_test, determine value of each test point
+        prefs = np.zeros(x_test.shape[0], dtype=np.int)
+        costs = np.zeros(x_test.shape[0])
+        for i in range(x_test.shape[0]):
+            # Create a data copy
+            test_data = data.copy()
+
+            # Determine winner between x_test[i] and x_compare
+            prefs[i] = predict_outcome(x_test[i], x_compare, predict_method)
+
+            # Observe new pref pair
+            test_data[x_test[i], x_compare] = prefs[i]
+
+            # TODO
+            # May be able to achieve speed boost by providing previous fMAP
+            
+            # Re-fit the pGPR with fixed hyperparameters
+            self.pGPR.fit(test_data, fix_hyperparameters=True, verbose=False)
+
+            # Compute the cost for x_test[i]
+            costs[i] = compute_cost(test_data, x_test[i], x_compare, cost_function)
+            
+        # Determine best next point according to the cost function
+        if cost_function in ['maxMean', 'maxDiff']:
+            ind = costs.argmax()
+        else:
+            ind = costs.argmin()
+        x_next = x_test[ind]
+            
+        # Remove x_next from x_test, augment data, recurse
+        data[x_test[ind], x_compare] = prefs[ind] # Augment data with predicted comparison
+        x_test = np.delete(x_test, ind, 0)      # Remove best point from x_test
+        N -= 1                                  # Decrement N
+        
+        #RECURSE!
+        X_next = self.optXn(x_test, N, cost_function=cost_function, predict_method=predict_method, data=data)
+
+        X_next = np.vstack((x_next, X_next)) # Stack best points
+
+        return X_next
+        
     def log_graph(self, logdir):
         '''
         Log the TF graph to file.
@@ -478,11 +586,6 @@ class ABOptimizer:
             Output directory
         '''
         tf.summary.FileWriter(logdir, graph=self.graph)
-
-    # Helper Functions
-    #------------------------------------------------------
-    def _CDF(self,x):
-        return (1 + tf.erf(x/np.sqrt(2)))/2
 
     
 def test(N=50, M=10, D=2):
@@ -513,13 +616,17 @@ def test(N=50, M=10, D=2):
 
     # Test optXn
     XtestSp     = np.linspace(bounds[0,0], bounds[0,1], 12).reshape(-1,D)
-    XtestSp     = np.vstack((np.array(ABOpt.data.X), XtestSp))
-    xnN         = 4
+    
+    N           = 4
     costFun     = 'maxDiff'
     outcomePred = 'determ'
     printStep   = True
+
+    X_next = ABOpt.optXn(XtestSp, N, cost_function=costFun, predict_method=outcomePred)
+    print(X_next)
     
-    ABOpt.optXn_simple(XtestSp, xnN, costFun=costFun, outcomePred=outcomePred, printStep=printStep)
+    XtestSp     = np.vstack((np.array(ABOpt.data.X), XtestSp))
+    #ABOpt.optXn_simple(XtestSp, xnN, costFun=costFun, outcomePred=outcomePred, printStep=printStep)
     
     #ABOpt.plot()
     #ABOpt.log_graph('graph')    

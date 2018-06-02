@@ -36,13 +36,13 @@ class ProbitGPR:
         of the evidence.
     '''
     
-    def __init__(self, D, kernel=None, sigma=1, alpha=1e-10, fit_hyperparameters=True):
-        self.D = D
-        self.kernel = kernel
-        self.sigma = sigma
-        self.alpha = alpha
+    def __init__(self, D, kernel=None, sigma=1, alpha=1e-5, fit_hyperparameters=True):
+        self.D                   = D
+        self.kernel              = kernel
+        self.sigma                   = sigma
+        self.alpha                   = alpha
         self.fit_hyperparameters = fit_hyperparameters
-        self.data = data_structs.ABData()
+        self.data                = data_structs.ABData()
         
         self.tf_dtype = tf.float64
     
@@ -161,7 +161,7 @@ class ProbitGPR:
         dt = (datetime.now() - t0).total_seconds()
         return counter, dt
                 
-    def fit(self, data, tol=1e-7, maxiter=5e2, verbose=True):
+    def fit(self, data, tol=1e-7, maxiter=5e2, verbose=True, fix_hyperparameters=False):
         '''
         Fit the model by MAP estimation
 
@@ -174,6 +174,8 @@ class ProbitGPR:
             Relative error in MAP estimation for termination
         maxiter : int, optional
             Maximum number of iterations to perform. 
+        fix_hyperparameters : bool, optional
+            If True, does not re-fit hyperparameters
         '''
         if isinstance(data, data_structs.ABData):
             self.data = data
@@ -206,7 +208,7 @@ class ProbitGPR:
             if verbose: print('done. {} iterations ({:.3f}s)'.format(iters, dt))
             
             # Optimize hyperparameters
-            if len(self.kernel.hyperparameters) > 0:
+            if len(self.kernel.hyperparameters) > 0 and not fix_hyperparameters:
 
                 if verbose: print('fitting hyperparams...', end=' ', flush=True)
                 t0 = datetime.now()
@@ -270,8 +272,7 @@ class ProbitGPR:
         #################################################################
         # Need to figure out how to only compute the diag for return_std
         #################################################################
-        
-        X.shape = (-1, self.D) # ensure 2D
+        X = np.array(X).reshape(-1, self.D) # cast to np.array, ensure 2D
 
         # Newton-Raphson Recursion
         feed_dict={self.tf['X']      : self.data.X,
