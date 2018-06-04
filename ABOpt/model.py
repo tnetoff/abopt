@@ -3,10 +3,7 @@ import tensorflow as tf
 from datetime import datetime
 
 from ABOpt import data_structs, kernels
-from ABOpt.newton_raphson import NewtonRaphsonOptimizer
-
-#import os; os.environ['TF_CPP_MIN_LOG_LEVEL'] = '1'            # Filter out TF log warnings
-#import warnings; warnings.simplefilter("ignore", UserWarning)  # Filter out TF UserWarning
+from ABOpt.probit_gpr import ProbitGPR
 
 class ABOptimizer:
     '''
@@ -16,142 +13,26 @@ class ABOptimizer:
     ----------
     bounds : array_like
         Nx2 list of min/amx pairs for each dimension.
-    length_scale : float or array_like
+    var_names : list, optonal
+        List of variable names. Only used for labeling axes during plotting.
+    length_scale : float or array_like, optional
         Length scale. If vector, must be length D, where D is the dimension.
-    reg_K : boolean
-        If true, adds a small (0.001) regularization constant to K to insure
-        invertability at large length scales
-    fit_hyperparameters : boolean
+    fit_hyperparameters : boolean, optional
         If true, attemps to fit hyperparameters by maximizing the likelihood
         of the evidence.
     '''
     
-    def __init__(self, bounds, length_scale=None, reg_K=True, fit_hyperparameters=False):
-        self.tf_dtype = tf.float64
-        self.data     = data_structs.ABData()        
-        self.sigma        = 1
-        
-        self.bounds = np.array(bounds).reshape(-1,2)   # Bounds is assumed to be dx2
+    def __init__(self, bounds, var_names=None, length_scale=None, fit_hyperparameters=True):
+        self.data   = data_structs.ABData()
+        self.bounds = np.array(bounds).reshape(-1,2)   # Bounds is assumed to be Dx2
         self.D      = self.bounds.shape[0]
-                
-        self.reg_K = reg_K
+        self.pGPR   = ProbitGPR(D                   = self.D,
+                                fit_hyperparameters = fit_hyperparameters)
 
-        self.tf = {}             # Tensorflow Variables
-
-        if length_scale is None:
-            length_scale = np.ones(self.D)
-        self.graph = tf.Graph()
-        with self.graph.as_default():
-            self.kernel = kernels.RBF(length_scale=length_scale, dtype=self.tf_dtype, trainable=fit_hyperparameters)
-            self._build_graph()
-
-    def _build_graph(self):
-        '''
-        Defines the computational graph. The graph is composed of two subgraphs,
-        one for fitting and the other for predicting
-        '''
-        # FIT GRAPH
-        #------------------------------------------------------------------------
-        # Create Placeholders
-        #--------------------
-        self.tf['X'] = tf.placeholder(self.tf_dtype, [None, self.D])
-        self.tf['a'] = tf.placeholder(tf.int32, [None])
-        self.tf['b'] = tf.placeholder(tf.int32, [None])
-
-        # Create Variables
-        #-----------------
-        self.tf['f'] = tf.Variable(tf.zeros([tf.shape(self.tf['X'])[0], 1], dtype=self.tf_dtype) , validate_shape=False)
-
-        # Define fMAP graph
-        #------------------
-        K = self.kernel(self.tf['X'])
-        if self.reg_K: K += tf.diag(tf.ones_like(K[:,0]) * 0.001)
-
-        log_prior = -0.5 * tf.matmul(self.tf['f'], tf.matrix_solve_ls(K, self.tf['f']), transpose_a=True)
+        self.var_names = var_names
+        if self.var_names is None:
+            self.var_names = ['var_{}'.format(i) for i in range(self.D)]
         
-        df = tf.gather(self.tf['f'], self.tf['a']) - tf.gather(self.tf['f'], self.tf['b'])
-        log_liklihood = tf.reduce_sum(tf.log(self._CDF(df/(np.sqrt(2) * self.sigma))))
-
-        log_posterior = log_prior + log_liklihood
-        self.tf['loss'] = -1 * log_posterior
-        
-        self.tf['H']     = tf.squeeze(tf.hessians(self.tf['loss'], self.tf['f']))
-
-        # fMAP optimizer
-        self.tf['f_opt'] = NewtonRaphsonOptimizer().minimize(self.tf['loss'], var_list=[self.tf['f']])
-        
-        # PREDICT GRAPH
-        #--------------------------------------------------------------------------
-        # Define prediction variables
-        #------------------------------------------
-        self.tf['X_pred'] = tf.placeholder(self.tf_dtype, [None, self.D])
-        self.tf['f_MAP']  = tf.placeholder(self.tf_dtype, [None, 1])
-        self.tf['H_MAP']  = tf.placeholder(self.tf_dtype, [None, None])
-        
-        Kinv = tf.matrix_inverse(K)
-        k_Xx = self.kernel(self.tf['X'], self.tf['X_pred'])  # Big X - observations
-        k_xx = self.kernel(self.tf['X_pred'])                # Little x - query points
-        S = tf.matmul(Kinv, tf.matrix_solve_ls(self.tf['H_MAP'], Kinv)) - Kinv
-
-        self.tf['mu_pred'] = tf.reshape(tf.matmul(k_Xx, tf.matmul(Kinv, self.tf['f_MAP']), transpose_a=True), [-1])
-        self.tf['sigma_pred'] = k_xx + tf.matmul(k_Xx, tf.matmul(S, k_Xx), transpose_a=True)
-
-        if len(self.kernel.hyperparameters) > 0:
-            # HYPERPARAMETER OPTIMIZATION GRAPH
-            # Basically, repeat graph with placeholder f_MAP and H_MAP
-            #-----------------------------------------------------------------------------
-            # Define graph            
-            log_prior_MAP = -0.5 * (tf.matmul(self.tf['f_MAP'], tf.matrix_solve_ls(K, self.tf['f_MAP']), transpose_a=True))
-            df_MAP = tf.gather(self.tf['f_MAP'], self.tf['a']) - tf.gather(self.tf['f_MAP'], self.tf['b'])
-            log_liklihood_MAP = tf.reduce_sum(tf.log(self._CDF(df_MAP/(np.sqrt(2) * self.sigma))))
-            
-            I = tf.eye(tf.shape(K)[0], dtype=self.tf_dtype)            
-            S_f_MAP = -(log_liklihood_MAP + log_prior_MAP)
-            Lambda_f_MAP = tf.squeeze(tf.hessians(-log_liklihood_MAP, self.tf['f_MAP']))
-
-            # Compute the logdet of (I + K*Lambda)
-            #   tf.linalg.logdet only supports hermitian positive def matricies, so cannot use
-            #   tf.linalg.qr doesn't support gradients of None shapes
-            M = I + tf.matmul(K, Lambda_f_MAP)
-            
-            # QR workaround (Ask Andy why this works if you forget)
-            #_, R = tf.linalg.qr(M)
-            #logdet = tf.trace(tf.log(R))
-            
-            # SVD workaround
-            s = tf.linalg.svd(M, compute_uv=False)
-            logdet = tf.reduce_sum(tf.log(s))
-            
-            log_evidence = -S_f_MAP - 0.5*logdet #tf.linalg.logdet(I + tf.matmul(K, Lambda_f_MAP))
-            
-            self.tf['theta_loss'] = -1 * log_evidence
-
-            # Define optimizer
-            #theta_opt = NewtonRaphsonOptimizer(1)
-            theta_opt = tf.train.AdamOptimizer(0.1)
-            self.tf['theta_opt'] = theta_opt.minimize(self.tf['theta_loss'],
-                                                      var_list=self.kernel.hyperparameters)
-
-        # Define global variable initializers
-        self.tf['init'] = tf.global_variables_initializer()
-
-    def _minimize(self, sess, fetches, feed_dict, args=[], maxiter=1e2, tol=1e-7, verbose=False):
-        '''
-        Minimize fetches. The first element returned must be the loss.
-        '''
-        t0 = datetime.now()
-        converged, counter, prev_loss = False, 0, np.inf
-        while not converged and counter < maxiter:
-            loss = sess.run(fetches, feed_dict)[0]
-            counter += 1
-            if (loss == 0) or abs((prev_loss - loss)/loss) < tol:
-                converged = True
-            prev_loss = loss
-            if verbose:
-                print('Iter : {} loss : {}'.format(counter, loss[0,0]))
-        dt = (datetime.now() - t0).total_seconds()
-        return counter, dt
-                
     def observe(self,a,b,r):
         '''
         Observe a new pair.
@@ -176,138 +57,321 @@ class ABOptimizer:
         maxiter : int, optional
             Maximum number of iterations to perform. 
         '''
-        pairs = np.array(self.data.pairs)
-        a, b = [], []
-        for i in range(pairs.shape[0]):
-            if self.data.ranks[i] == 0:
-                a.append(pairs[i,0])
-                b.append(pairs[i,1])
-            else:
-                a.append(pairs[i,1])
-                b.append(pairs[i,0])
-        
-        # Newton-Raphson Recursion
-        feed_dict = {self.tf['X'] : self.data.X,
-                     self.tf['a'] : a,
-                     self.tf['b'] : b}
-        
-        with tf.Session(graph=self.graph) as sess:
-            # Init
-            sess.run(self.tf['init'], feed_dict=feed_dict)
+        self.pGPR.fit(self.data)
 
-            # Compute fMAP
-            if verbose: print('fitting fMAP...', end=' ', flush=True)
-            iters, dt = self._minimize(sess, [self.tf['loss'], self.tf['f_opt']], feed_dict)
-            if verbose: print('done. {} iterations ({:.3f}s)'.format(iters, dt))
-            
-            # Optimize hyperparameters
-            if len(self.kernel.hyperparameters) > 0:
-
-                if verbose: print('fitting hyperparams...', end=' ', flush=True)
-                t0 = datetime.now()
-                converged, counter, prev_loss = False, 0, np.inf    
-                while not converged and counter < maxiter:
-                    # Add fMAP to feed_dict
-                    feed_dict[self.tf['f_MAP']] = sess.run(self.tf['f'], feed_dict=feed_dict)
-
-                    # Take a single theta step
-                    _, loss = sess.run([self.tf['theta_opt'], self.tf['theta_loss']],
-                                       feed_dict=feed_dict)                                            
-
-                    # Re-compute fMAP
-                    self._minimize(sess, [self.tf['loss'], self.tf['f_opt']], feed_dict)
-
-                    # Increment counter, check for convergance
-                    counter += 1
-                    if (loss == 0) or abs((prev_loss - loss)/loss) < tol:
-                        converged = True
-                    prev_loss = loss
-
-                if verbose:
-                    print('done. {} iterations ({:.3f}s)'.format(counter, (datetime.now()-t0).total_seconds()))
-                    print('  length scale:  {:.2e}'.format(tf.exp(self.kernel.hyperparameters[0]).eval()))
-                
-            # Save f_MAP, H_MAP, and theta_MAP
-            self.f_MAP, self.H_MAP, self.theta_MAP = sess.run([self.tf['f'],
-                                                               self.tf['H'],
-                                                               self.kernel.hyperparameters], feed_dict=feed_dict)
-                    
-    def predict(self, X, return_std=False, return_cov=False):
+    def get_optimal_next_N(self, X_test, N, cost_function='maxDiff', predict_method='determ', data=None):
         '''
-        Compute the predicted mean and covariance at X
-        
+        Recursively computes the optimal next N points for testing
+
         Parameters
         ----------
-        X : array-like
-            NxD array of query points
-        return_std : bool, default: False
-            If True, the standard-deviation of the predictive distribution
-            at `X` is returned along with the mean
-        return_cov : bool, default: False
-            If True, the covariance of the joint predictive distribution
-            at `X` is returned along with the mean
+        X_test : array_like
+            MxD array of candidate points
+        N : int
+            Number of next points to return
+        cost_function : str, {'maxDiff','maxMean','minUnc','minUncMax'}, optional
+            Cost function for determine optimal next points
+        predict_method : str, {'direct','determ','determOpp'}, optional
+            Method for predicting preference outcome between two points
+        data : ABData object, optional
+            Internal ABData object used during recursion.
 
         Returns
         -------
-        mean : (N,) array 
-            Mean of the predictive distribution at `X`
-        std : (N,) array
-            Standard deviation of the predictive distribution at `X`. Only
-            returned when `return_std` is true.
-        cov : (N,N) array
-            Covariance of the joint predictive distribution at `X`. Only
-            returned when `return_std` is true.
+        X_next : array
+            NxD array of points
         '''
+        def get_x_compare(data, cost_function):
+            '''
+            Returns comparison point
 
-        #################################################################
-        # Need to figure out how to only compute the diag for return_std
-        #################################################################
+            Parameters
+            ----------
+            data : ABData object
+                AB data structure containing past observations
+            cost_function : str {'maxMean', 'maxDiff', 'minUnc', 'minUncMax'}
+                Method used for selecting comparison point
+
+            Returns
+            -------
+            x_compare : np.array
+                Comparison point
+            '''
+            mu, sigma = self.pGPR.predict(data.X, return_std=True)
+            
+            if cost_function == 'maxMean' or cost_function == 'maxDiff':
+                x_compare = data.X[mu.argmax()]  #data.X[fmap.argmax()]
+
+            elif cost_function == 'minUnc':
+                x_compare = data.X[sigma.argmin()] #data.X[sigmap.argmin()]
+
+            elif cost_function == 'minUncMax':
+                x_compare = data.X[sigma.argmax()] #data.X[sigmap.argmax()]
+
+            return x_compare
+
+        def predict_outcome(x_test, x_compare, predict_method):
+            '''
+            Predicts outcome between x_test and x_compare.
+
+            Parameters
+            ----------
+            x_test, x_compare : array_like
+                Test and compare points, 1xD arrays
+            method : str, {'direct', 'determ', 'determOpp'}
+                Method used to predict outcome
+            
+            Returns
+            -------
+            pref : int
+                Preference indicator (0 for x_test, 1 for x_compare)
+            '''
+            if predict_method == 'direct':
+                pref = 0
+            elif predict_method == 'determ' or predict_method == 'determOpp':
+                mu_test, mu_compare = self.pGPR.predict(np.vstack((x_test, x_compare)))
+                pref = mu_compare > mu_test
+
+                if predict_method == 'determOpp':
+                    pref = not pref
+
+                pref = 1 * pref # Convert pref to 0/1
+                
+            return pref
+
+        def compute_cost(data, x_test, x_compare, cost_function):
+            '''
+            Computes the cost of a given test point after fitting
+            
+            Parameters
+            ----------
+            data : ABData object
+                Comparison data object
+            x_test, x_compare : array_like
+                Test and comparison points, 1xD arrays
+            cost_function : str
+                Cost function
+
+            Returns
+            -------
+            cost : float
+                Cost associated with x_test
+            '''
+            # TODO
+            # NEED TO MAKE THIS INCLUDE X AND X_TEST!
+            if cost_function == 'maxMean':
+                mu = self.pGPR.predict(data.X)
+                cost = mu.max()
+
+            elif cost_function == 'maxDiff':
+                mu_test, mu_compare = self.pGPR.predict(np.vstack((x_test, x_compare)))
+                cost = mu_test - mu_compare
+
+            elif cost_function == 'minUnc' or cost_function == 'minUncMax':
+                _, sigma = self.pGPR.predict(data.X, return_std=True)
+                cost = np.sum(sigma)
+
+            return cost
+
+
+        if N <= 0:
+            return np.empty((0, self.D))
+
+        # Make X_test 2D
+        X_test = np.array(X_test).reshape(-1, self.D)
         
-        X.shape = (-1, self.D) # ensure 2D
-
-        # Newton-Raphson Recursion
-        feed_dict={self.tf['X']      : self.data.X,
-                   self.tf['X_pred'] : X,
-                   self.tf['f_MAP']  : self.f_MAP,
-                   self.tf['H_MAP']  : self.H_MAP}
-
-        with tf.Session(graph=self.graph) as sess:
-            sess.run(self.tf['init'], feed_dict=feed_dict)
+        # if data==None, copy self.data,
+        # else, re-fit the pGPR to the new data 
+        if data is None:
+            data = self.data.copy()
+            top_level = True
+        else:
+            self.pGPR.fit(data, fix_hyperparameters=True)
+            top_level = False
             
-            # Re-load hyperparameters
-            for theta, theta_MAP in zip(self.kernel.hyperparameters, self.theta_MAP):
-                theta.load(theta_MAP,sess)
-            
-            if not (return_std or return_cov):
-                mu = sess.run(self.tf['mu_pred'], feed_dict=feed_dict)
-                return mu
-            else:
-                mu, Sigma = sess.run((self.tf['mu_pred'], self.tf['sigma_pred']), feed_dict=feed_dict)
-                ret = (mu,)
-                if return_std:
-                    ret += (np.diag(Sigma),)
-                if return_cov:
-                    ret += (Sigma,)
-                return ret
+        # Get x_comp
+        x_compare = get_x_compare(data, cost_function)
 
-    def plot(self, N=100):
+        # Loop over X_test, determine value of each test point
+        prefs = np.zeros(X_test.shape[0], dtype=np.int)
+        costs = np.zeros(X_test.shape[0])
+        for i in range(X_test.shape[0]):
+            # Create a data copy
+            test_data = data.copy()
+
+            # Determine winner between X_test[i] and x_compare
+            prefs[i] = predict_outcome(X_test[i], x_compare, predict_method)
+
+            # Observe new pref pair
+            test_data[X_test[i], x_compare] = prefs[i]
+
+            # TODO
+            # May be able to achieve speed boost by providing previous fMAP
+            
+            # Re-fit the pGPR with fixed hyperparameters
+            self.pGPR.fit(test_data, fix_hyperparameters=True, verbose=False)
+
+            # Compute the cost for X_test[i]
+            costs[i] = compute_cost(test_data, X_test[i], x_compare, cost_function)
+            
+        # Determine best next point according to the cost function
+        if cost_function in ['maxMean', 'maxDiff']:
+            ind = costs.argmax()
+        else:
+            ind = costs.argmin()
+        x_next = X_test[ind]
+            
+        # Remove x_next from X_test, augment data, recurse
+        data[X_test[ind], x_compare] = prefs[ind] # Augment data with predicted comparison
+        X_test = np.delete(X_test, ind, 0)      # Remove best point from X_test
+        N -= 1                                  # Decrement N
+        
+        #RECURSE!
+        X_next = self.get_optimal_next_N(X_test, N, cost_function=cost_function, predict_method=predict_method, data=data)
+        X_next = np.vstack((x_next, X_next)) # Stack best points
+
+        # Re-fit the pGPR to the actual data if top level
+        if top_level:
+            self.pGPR.fit(self.data, fix_hyperparameters=True, verbose=False)
+        
+        return X_next
+        
+    def plot(self, N=100, block=True, ret_max=False, X_next=None, surface2D=False, xNhl=None): # optNx
+        '''
+        Plot the observed points and fit over the test space
+
+        Parameters
+        ----------
+        N : int
+            Number of test points for plotting. Larger N creates a smoother plot
+        block : bool, optional
+            If True, blocks execution after plotting
+        ret_max : bool, optional
+            If True, returns the maximum over the test space
+        X_next : array_like, optional
+            If passed, plots the points in `X_next` over the test space
+
+        surface2D : bool, optional
+            If True, plots 3D surface plots
+        xNhl : bool, optional
+            If True, plots the next points
+        '''
+        
         import matplotlib as mpl
         mpl.use('TkAgg')
+        if surface2D:
+            from mpl_toolkits.mplot3d import Axes3D
         import matplotlib.pyplot as plt
 
-        X = np.linspace(self.bounds[0,0], self.bounds[0,1], N)
-        mu, sigma = self.predict(X, return_std=True)
+        def plot_1D(X_ranges, X_next):
+            X = X_ranges[0]
+            mu, sigma = self.pGPR.predict(X, return_std=True)
+            
+            X.shape = (-1)
+            fig,ax = plt.subplots(2,1,sharex=True)
+            ax[0].scatter(self.data.X, self.pGPR.f_MAP, zorder=2)
+            ax[0].plot(X, mu, zorder=1)
+            ax[0].fill_between(X,
+                               mu + sigma,
+                               mu - sigma,
+                               alpha=0.2, color='C0',
+                               zorder=0)
+            ax[1].plot(X, mu + sigma)
 
-        X.shape = (-1)
-        fig,ax = plt.subplots(2,1,sharex=True)
-        ax[0].scatter(self.data.X, self.f_MAP)
-        ax[0].plot(X, mu)
-        ax[0].fill_between(X,
-                           mu + sigma,
-                           mu - sigma,
-                           alpha=0.2, color='C0')
-        ax[1].plot(X, mu + sigma)
-        plt.show()
+            if X_next is not None:
+                mu = self.pGPR.predict(X_next)
+                ax[0].scatter(X_next, mu, color='C1', zorder=3)
+
+            for axes in ax:
+                axes.set_xlim(*self.bounds[0])
+                
+            ax[-1].set_xlabel(self.var_names[0])
+            ax[0].set_ylabel('Relative Preference')
+            ax[1].set_ylabel('Acquisition Function')
+            
+            plt.tight_layout()
+
+        def plot_2D(X_ranges, X_next, surface2D):
+            XX, YY = np.meshgrid(*X_ranges)
+            X = np.hstack((XX.reshape(-1,1), YY.reshape(-1,1)))
+            
+            mu, sigma = self.pGPR.predict(X, return_std=True)
+
+            mu = mu.reshape(N,N)
+            sigma = sigma.reshape(N,N)
+
+            if not surface2D:
+                fig,ax = plt.subplots(2,1, figsize=(5,7), sharex=True, sharey=True)
+
+                im0 = ax[0].pcolormesh(XX, YY, mu)
+                cb0 = plt.colorbar(im0, ax=ax[0])
+                im1 = ax[1].pcolormesh(XX, YY, sigma)
+                cb1 = plt.colorbar(im1, ax=ax[1])
+
+                X_obs = np.array(self.data.X)
+                for axes in ax:
+                    axes.scatter(X_obs[:,0], X_obs[:,1], zorder=10, c='k', marker='+', label='Observed')
+                    if X_next is not None:
+                        axes.scatter(X_next[:,0], X_next[:,1], zorder=10, c='r', marker='x', label='Next')
+                    
+                    axes.set_xlim(*self.bounds[0])
+                    axes.set_ylim(*self.bounds[1])
+
+                ax[0].set_title('Predicted $\mu$ and $\sigma$')
+                cb0.set_label('$\mu$')
+                cb1.set_label('$\sigma$')
+
+                ax[0].legend(loc='upper center', bbox_to_anchor=(0.5,0),
+                             ncol=2)
+                
+                ax[-1].set_xlabel(self.var_names[0])
+                ax[-1].set_ylabel(self.var_names[1])
+
+                plt.tight_layout()
+
+            else:
+                fig = plt.figure(figsize=(8,7))
+                ax00 = fig.add_subplot(221)
+                ax00.set_title('Predicted $\mu$ over Test Space')
+                im0 = ax00.pcolormesh(XX, YY, mu)
+                ax00.set_xlabel('Test Space (1st dim)')
+                ax00.set_ylabel('Test Space (2nd dim)')
+                plt.colorbar(im0, ax=ax00)
+
+                ax01 = fig.add_subplot(222, projection='3d')
+                ax01.set_title('Predicted $\mu$ over Test Space')
+                ax01.plot_surface(XX, YY, mu, color='C1')
+                ax01.set_xlabel('Test Space (1st dim)')
+                ax01.set_ylabel('Test Space (2nd dim)')
+
+                ax10 = fig.add_subplot(223)
+                ax10.set_title('Predicted $\sigma$ over Test Space')
+                im1 = ax10.pcolormesh(XX, YY, sigma)
+                ax10.set_xlabel('Test Space (1st dim)')
+                ax10.set_ylabel('Test Space (2nd dim)')
+                plt.colorbar(im1, ax=ax10)
+
+                ax11 = fig.add_subplot(224, projection='3d')
+                ax11.set_title('Predicted $\sigma$ over Test Space')
+                ax11.plot_surface(XX, YY, sigma, color='C0')
+                ax11.set_xlabel('Test Space (1st dim)')
+                ax11.set_ylabel('Test Space (2nd dim)')
+            plt.tight_layout()
+            
+
+        X_ranges = [np.linspace(self.bounds[i,0], self.bounds[i,1], N) for i in range(self.D)]
+        X_next = np.array(X_next).reshape(-1,self.D)
+        
+        if self.D == 1:
+            plot_1D(X_ranges, X_next)
+
+        if self.D == 2:
+            plot_2D(X_ranges, X_next, surface2D)        
+
+        plt.show(block=block)
+
+        if ret_max:
+            return X[np.argmax(mu)]
 
     def log_graph(self, logdir):
         '''
@@ -320,26 +384,22 @@ class ABOptimizer:
         '''
         tf.summary.FileWriter(logdir, graph=self.graph)
 
-    # Helper Functions
-    #------------------------------------------------------
-    def _CDF(self,x):
-        return (1 + tf.erf(x/np.sqrt(2)))/2
-
     
-def test(N=50, M=10, D=2):
+def test(N=50, M=20, D=1):
     def test_func(x, y, sigma=0.5):
         '''
         Returns 1 if y is prefered to x, 0 else
         '''
         return (np.sum(x**2)+np.random.normal(0,sigma)) > (np.sum(y**2)+np.random.normal(0,sigma))
-
+        
     np.random.seed(1)
     bounds = np.array([[-2.,2.]] * D)
     
     X = np.random.rand(N,D) * np.diff(bounds).T + bounds[:,0]
     pairs = [list(np.random.choice(N,2,replace=False)) for i in range(M)]
-    
-    ABOpt = ABOptimizer(bounds, length_scale=2, fit_hyperparameters=True)
+    length_scale = [1] * D
+
+    ABOpt = ABOptimizer(bounds, var_names=None, length_scale=length_scale, fit_hyperparameters=False)
 
     for pair in pairs:
         a, b = X[pair[0]], X[pair[1]]
@@ -347,8 +407,26 @@ def test(N=50, M=10, D=2):
         ABOpt.observe(a,b,r)
 
     ABOpt.fit()
-    ABOpt.plot()
-    ABOpt.log_graph('graph')    
+
+    if D == 1: X_next = [[-0.5, 0, 0.5]]
+    if D == 2: X_next = [[0,0],[-1,-1],[1,1],[-1,1],[1,-1]]
     
+    #ABOpt.plot(X_next=X_next)
+
+    #return
+    
+    # Test optXn
+    XtestSp     = np.linspace(bounds[0,0], bounds[0,1], 12).reshape(-1,D)
+    
+    N           = 4
+    costFun     = 'maxDiff'
+    outcomePred = 'determ'
+    printStep   = True
+
+    X_next = ABOpt.get_optimal_next_N(XtestSp, N, cost_function=costFun, predict_method=outcomePred)
+    print(X_next)
+  
+    ABOpt.plot(X_next=X_next)
+        
 if __name__ == '__main__':
-    test(D=1, M=4)
+    test()
