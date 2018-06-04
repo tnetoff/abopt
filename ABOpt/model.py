@@ -58,10 +58,28 @@ class ABOptimizer:
             Maximum number of iterations to perform. 
         '''
         self.pGPR.fit(self.data)
-  
-    def optXn(self, x_test, N, cost_function='maxDiff', predict_method='determ', data=None):
+
+    def get_optimal_next_N(self, X_test, N, cost_function='maxDiff', predict_method='determ', data=None):
         '''
-        Recursively computes N points for future testing.
+        Recursively computes the optimal next N points for testing
+
+        Parameters
+        ----------
+        X_test : array_like
+            MxD array of candidate points
+        N : int
+            Number of next points to return
+        cost_function : str, {'maxDiff','maxMean','minUnc','minUncMax'}, optional
+            Cost function for determine optimal next points
+        predict_method : str, {'direct','determ','determOpp'}, optional
+            Method for predicting preference outcome between two points
+        data : ABData object, optional
+            Internal ABData object used during recursion.
+
+        Returns
+        -------
+        X_next : array
+            NxD array of points
         '''
         def get_x_compare(data, cost_function):
             '''
@@ -159,8 +177,8 @@ class ABOptimizer:
         if N <= 0:
             return np.empty((0, self.D))
 
-        # Make x_test 2D
-        x_test = np.array(x_test).reshape(-1, self.D)
+        # Make X_test 2D
+        X_test = np.array(X_test).reshape(-1, self.D)
         
         # if data==None, copy self.data,
         # else, re-fit the pGPR to the new data 
@@ -174,18 +192,18 @@ class ABOptimizer:
         # Get x_comp
         x_compare = get_x_compare(data, cost_function)
 
-        # Loop over x_test, determine value of each test point
-        prefs = np.zeros(x_test.shape[0], dtype=np.int)
-        costs = np.zeros(x_test.shape[0])
-        for i in range(x_test.shape[0]):
+        # Loop over X_test, determine value of each test point
+        prefs = np.zeros(X_test.shape[0], dtype=np.int)
+        costs = np.zeros(X_test.shape[0])
+        for i in range(X_test.shape[0]):
             # Create a data copy
             test_data = data.copy()
 
-            # Determine winner between x_test[i] and x_compare
-            prefs[i] = predict_outcome(x_test[i], x_compare, predict_method)
+            # Determine winner between X_test[i] and x_compare
+            prefs[i] = predict_outcome(X_test[i], x_compare, predict_method)
 
             # Observe new pref pair
-            test_data[x_test[i], x_compare] = prefs[i]
+            test_data[X_test[i], x_compare] = prefs[i]
 
             # TODO
             # May be able to achieve speed boost by providing previous fMAP
@@ -193,23 +211,23 @@ class ABOptimizer:
             # Re-fit the pGPR with fixed hyperparameters
             self.pGPR.fit(test_data, fix_hyperparameters=True, verbose=False)
 
-            # Compute the cost for x_test[i]
-            costs[i] = compute_cost(test_data, x_test[i], x_compare, cost_function)
+            # Compute the cost for X_test[i]
+            costs[i] = compute_cost(test_data, X_test[i], x_compare, cost_function)
             
         # Determine best next point according to the cost function
         if cost_function in ['maxMean', 'maxDiff']:
             ind = costs.argmax()
         else:
             ind = costs.argmin()
-        x_next = x_test[ind]
+        x_next = X_test[ind]
             
-        # Remove x_next from x_test, augment data, recurse
-        data[x_test[ind], x_compare] = prefs[ind] # Augment data with predicted comparison
-        x_test = np.delete(x_test, ind, 0)      # Remove best point from x_test
+        # Remove x_next from X_test, augment data, recurse
+        data[X_test[ind], x_compare] = prefs[ind] # Augment data with predicted comparison
+        X_test = np.delete(X_test, ind, 0)      # Remove best point from X_test
         N -= 1                                  # Decrement N
         
         #RECURSE!
-        X_next = self.optXn(x_test, N, cost_function=cost_function, predict_method=predict_method, data=data)
+        X_next = self.get_optimal_next_N(X_test, N, cost_function=cost_function, predict_method=predict_method, data=data)
         X_next = np.vstack((x_next, X_next)) # Stack best points
 
         # Re-fit the pGPR to the actual data if top level
@@ -405,7 +423,7 @@ def test(N=50, M=20, D=1):
     outcomePred = 'determ'
     printStep   = True
 
-    X_next = ABOpt.optXn(XtestSp, N, cost_function=costFun, predict_method=outcomePred)
+    X_next = ABOpt.get_optimal_next_N(XtestSp, N, cost_function=costFun, predict_method=outcomePred)
     print(X_next)
   
     ABOpt.plot(X_next=X_next)
