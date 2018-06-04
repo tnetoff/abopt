@@ -54,6 +54,13 @@ class ProbitGPR:
             self.kernel = kernels.RBF(length_scale=length_scale, dtype=self.tf_dtype, trainable=self.fit_hyperparameters)
             self._build_graph()
 
+        # Store numerical values of the hyperparameters for later inspection
+        self._hyperparameters = []
+        with tf.Session(graph=self.graph) as sess:
+            for theta in self.kernel.hyperparameters:
+                sess.run(theta.initializer)
+                self._hyperparameters.append(theta.eval()) 
+                
     def _build_graph(self):
         '''
         Defines the computational graph. The graph is composed of two subgraphs,
@@ -192,8 +199,8 @@ class ProbitGPR:
             else:
                 a.append(pairs[i,1])
                 b.append(pairs[i,0])
-        
-        # Newton-Raphson Recursion
+                
+        # Construct feed dict
         feed_dict = {self.tf['X'] : data.X,
                      self.tf['a'] : a,
                      self.tf['b'] : b}
@@ -202,6 +209,10 @@ class ProbitGPR:
             # Init
             sess.run(self.tf['init'], feed_dict=feed_dict)
 
+            # Load hyperparameters
+            for theta, theta_MAP in zip(self.kernel.hyperparameters, self._hyperparameters):
+                theta.load(theta_MAP,sess)
+                
             # Compute fMAP
             if verbose: print('fitting fMAP...', end=' ', flush=True)
             iters, dt = self._minimize(sess, [self.tf['loss'], self.tf['f_opt']], feed_dict)
@@ -233,15 +244,15 @@ class ProbitGPR:
                 #import ipdb; ipdb.set_trace()
                 if verbose:
                     print('done. {} iterations ({:.3f}s)'.format(counter, (datetime.now()-t0).total_seconds()))
-
+                    
                     l = tf.exp(self.kernel.hyperparameters[0]).eval()
                     print('  length scale: ['+' '.join(['{:.2e}'.format(x) for x in l])+']')
                     
             # Save f_MAP, H_MAP, and theta_MAP
-            self.f_MAP, self.H_MAP, self.theta_MAP = sess.run([self.tf['f'],
-                                                               self.tf['H'],
-                                                               self.kernel.hyperparameters], feed_dict=feed_dict)
-                    
+            self.f_MAP, self.H_MAP, self._hyperparameters = sess.run([self.tf['f'],
+                                                                      self.tf['H'],
+                                                                      self.kernel.hyperparameters], feed_dict=feed_dict)
+            
     def predict(self, X, return_std=False, return_cov=False):
         '''
         Compute the predicted mean and covariance at X
@@ -274,17 +285,21 @@ class ProbitGPR:
         #################################################################
         X = np.array(X).reshape(-1, self.D) # cast to np.array, ensure 2D
 
-        # Newton-Raphson Recursion
+        # Construct feed-dict
         feed_dict={self.tf['X']      : self.data.X,
                    self.tf['X_pred'] : X,
                    self.tf['f_MAP']  : self.f_MAP,
                    self.tf['H_MAP']  : self.H_MAP}
-
+        
         with tf.Session(graph=self.graph) as sess:
             sess.run(self.tf['init'], feed_dict=feed_dict)
+
+            # Add hyperparameters to feed dict
+            # This must be done AFTER variable initialization
+            #feed_dict.update(dict(zip(self.kernel.hyperparameters, self._hyperparameters)))
             
             # Re-load hyperparameters
-            for theta, theta_MAP in zip(self.kernel.hyperparameters, self.theta_MAP):
+            for theta, theta_MAP in zip(self.kernel.hyperparameters, self._hyperparameters):
                 theta.load(theta_MAP,sess)
             
             if not (return_std or return_cov):
@@ -310,6 +325,10 @@ class ProbitGPR:
         '''
         tf.summary.FileWriter(logdir, graph=self.graph)
 
+
+    @property
+    def hyperparameters(self):
+        return [np.exp(theta) for theta in self._hyperparameters]
     # Helper Functions
     #------------------------------------------------------
     def _CDF(self,x):
