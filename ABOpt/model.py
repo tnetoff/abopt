@@ -265,6 +265,7 @@ class ABOptimizer:
 
         def plot_1D(X_ranges, X_next):
             X = X_ranges[0]
+
             mu, sigma = self.pGPR.predict(X, return_std=True)
             
             X.shape = (-1)
@@ -360,7 +361,7 @@ class ABOptimizer:
             
 
         X_ranges = [np.linspace(self.bounds[i,0], self.bounds[i,1], N) for i in range(self.D)]
-        X_next = np.array(X_next).reshape(-1,self.D)
+        if X_next is not None: X_next = np.array(X_next).reshape(-1,self.D)
         
         if self.D == 1:
             plot_1D(X_ranges, X_next)
@@ -385,7 +386,7 @@ class ABOptimizer:
         tf.summary.FileWriter(logdir, graph=self.graph)
 
     
-def test(N=50, M=20, D=1):
+def test(N=50, M=21, D=1):
     def test_func(x, y, sigma=0.5):
         '''
         Returns 1 if y is prefered to x, 0 else
@@ -397,9 +398,9 @@ def test(N=50, M=20, D=1):
     
     X = np.random.rand(N,D) * np.diff(bounds).T + bounds[:,0]
     pairs = [list(np.random.choice(N,2,replace=False)) for i in range(M)]
-    length_scale = [1] * D
+    length_scale = [10] * D
 
-    ABOpt = ABOptimizer(bounds, var_names=None, length_scale=length_scale, fit_hyperparameters=False)
+    ABOpt = ABOptimizer(bounds, var_names=None, length_scale=length_scale, fit_hyperparameters=True)
 
     for pair in pairs:
         a, b = X[pair[0]], X[pair[1]]
@@ -408,12 +409,12 @@ def test(N=50, M=20, D=1):
 
     ABOpt.fit()
 
-    if D == 1: X_next = [[-0.5, 0, 0.5]]
-    if D == 2: X_next = [[0,0],[-1,-1],[1,1],[-1,1],[1,-1]]
+    #if D == 1: X_next = [[-0.5, 0, 0.5]]
+    #if D == 2: X_next = [[0,0],[-1,-1],[1,1],[-1,1],[1,-1]]
     
-    #ABOpt.plot(X_next=X_next)
+    ABOpt.plot()
 
-    #return
+    return
     
     # Test optXn
     XtestSp     = np.linspace(bounds[0,0], bounds[0,1], 12).reshape(-1,D)
