@@ -6,5 +6,8 @@
 ## Developers
 See [Developer's Guide](docs/developers.md)
 
-## Changelog & TODO
+## Changelog
 See the [Changelog](docs/CHANGELOG.md)
+
+## Documentation
+Open `docs/index.html` in your favorite web browser
