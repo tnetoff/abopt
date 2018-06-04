@@ -14,31 +14,28 @@ class ProbitGPR:
     
     Parameters
     ----------
+    D : int
+        Dimensionality of the data
     kernel : kernel object
         The kernel specifying the covariance function of the GP. If None, 
-        the kernel “RBF(1.0)” is used as default. 
+        the kernel “RBF(1.0)” is used as default.
+        NOT YET WORKING
+    length_scale : float or array_like
+        Length scale. If vector, must be length D, where D is the dimension.
     sigma : float
         Comparison noise.
     alpha : float
         Value added to the diagonal of the kernel matrix during fitting. Small values
         help to prevent numerical instabilities
-
-
-    bounds : array_like
-        Nx2 list of min/amx pairs for each dimension.
-    length_scale : float or array_like
-        Length scale. If vector, must be length D, where D is the dimension.
-    reg_K : boolean
-        If true, adds a small (0.001) regularization constant to K to insure
-        invertability at large length scales
     fit_hyperparameters : boolean
         If true, attemps to fit hyperparameters by maximizing the likelihood
         of the evidence.
     '''
     
-    def __init__(self, D, kernel=None, sigma=1, alpha=1e-5, fit_hyperparameters=True):
+    def __init__(self, D, kernel=None, length_scale=None, sigma=1, alpha=1e-5, fit_hyperparameters=True):
         self.D                   = D
         self.kernel              = kernel
+        self.length_scale        = length_scale
         self.sigma                   = sigma
         self.alpha                   = alpha
         self.fit_hyperparameters = fit_hyperparameters
@@ -48,7 +45,8 @@ class ProbitGPR:
     
         self.tf = {}             # Tensorflow Variables
 
-        length_scale = np.ones(self.D)
+        if self.length_scale is None:
+            length_scale = np.ones(self.D)
         self.graph = tf.Graph()
         with self.graph.as_default():
             self.kernel = kernels.RBF(length_scale=length_scale, dtype=self.tf_dtype, trainable=self.fit_hyperparameters)

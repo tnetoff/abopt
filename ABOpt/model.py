@@ -1,7 +1,6 @@
 import numpy as np
 import tensorflow as tf
 from datetime import datetime
-from scipy.special import erf
 
 from ABOpt import data_structs, kernels
 from ABOpt.probit_gpr import ProbitGPR
@@ -13,31 +12,27 @@ class ABOptimizer:
     Parameters
     ----------
     bounds : array_like
-        Nx2 list of min/max pairs for each dimension.
-    length_scale : float or array_like
+        Nx2 list of min/amx pairs for each dimension.
+    var_names : list, optonal
+        List of variable names. Only used for labeling axes during plotting.
+    length_scale : float or array_like, optional
         Length scale. If vector, must be length D, where D is the dimension.
-    reg_K : boolean
-        If true, adds a small (0.001) regularization constant to K to insure
-        invertability at large length scales
-    fit_hyperparameters : boolean
+    fit_hyperparameters : boolean, optional
         If true, attemps to fit hyperparameters by maximizing the likelihood
         of the evidence.
     '''
     
-    def __init__(self, bounds, length_scale=None, reg_K=True, fit_hyperparameters=True):
-        #HEAD
-        #self.tf_dtype = tf.float64
-        #self.dataObv  = data_structs.ABData() 
-        #self.sigma    = 1
-        
-        self.data     = data_structs.ABData()
-        
-        self.bounds = np.array(bounds).reshape(-1,2)   # Bounds is assumed to be dx2
+    def __init__(self, bounds, var_names=None, length_scale=None, fit_hyperparameters=True):
+        self.data   = data_structs.ABData()
+        self.bounds = np.array(bounds).reshape(-1,2)   # Bounds is assumed to be Dx2
         self.D      = self.bounds.shape[0]
-        
-        self.pGPR = ProbitGPR(D=self.D,
-                              fit_hyperparameters=fit_hyperparameters)
+        self.pGPR   = ProbitGPR(D                   = self.D,
+                                fit_hyperparameters = fit_hyperparameters)
 
+        self.var_names = var_names
+        if self.var_names is None:
+            self.var_names = ['var_{}'.format(i) for i in range(self.D)]
+        
     def observe(self,a,b,r):
         '''
         Observe a new pair.
@@ -63,95 +58,7 @@ class ABOptimizer:
             Maximum number of iterations to perform. 
         '''
         self.pGPR.fit(self.data)
-
-    def plot(self, N=100, block=True, ret_max=False, surface2D=False, xNhl=None): # optNx
-        import matplotlib as mpl
-        mpl.use('TkAgg')
-        if surface2D:
-            from mpl_toolkits.mplot3d import Axes3D
-        import matplotlib.pyplot as plt
-        
-        X_ranges = [np.linspace(self.bounds[i,0], self.bounds[i,1], N) for i in range(self.D)]
-
-        if self.D == 1:
-            X = X_ranges[0]
-            mu, sigma = self.pGPR.predict(X, return_std=True)
-            
-            X.shape = (-1)
-            fig,ax = plt.subplots(2,1,sharex=True)
-            ax[0].set_title('Predicted $\mu$ and $\sigma$ over Test Space')
-            if xNhl is None:
-                ax[0].scatter(self.data.X, self.f_MAP, color='C1')
-            else:
-                ax[0].scatter(self.data.X[:-xNhl], self.f_MAP[:-xNhl], color='C1')
-                ax[0].scatter(self.data.X[-xNhl:], self.f_MAP[-xNhl:], s=100., c='C3', marker='*', zorder=10)
-            ax[0].plot(X, mu, color='C1', label='$\mu$')
-            ax[0].fill_between(X,
-                               mu + sigma,
-                               mu - sigma,
-                               alpha=0.2, color='C0')
-            ax[0].legend(loc='best')
-            ax[1].plot(X, mu + sigma, color='C0', label='$\mu + \sigma$')
-            ax[1].legend(loc='best')
-            ax[1].set_xlabel('Test Space')
-            plt.tight_layout()
-            
-        if self.D == 2:
-            XX, YY = np.meshgrid(*X_ranges)
-            X = np.hstack((XX.reshape(-1,1), YY.reshape(-1,1)))
-            
-            mu, sigma = self.pGPR.predict(X, return_std=True)
-
-            mu = mu.reshape(N,N)
-            sigma = sigma.reshape(N,N)
-
-            if surface2D:
-                fig = plt.figure(figsize=(8,7))
-                ax00 = fig.add_subplot(221)
-                ax00.set_title('Predicted $\mu$ over Test Space')
-                im0 = ax00.pcolormesh(XX, YY, mu)
-                ax00.set_xlabel('Test Space (1st dim)')
-                ax00.set_ylabel('Test Space (2nd dim)')
-                plt.colorbar(im0, ax=ax00)
-
-                ax01 = fig.add_subplot(222, projection='3d')
-                ax01.set_title('Predicted $\mu$ over Test Space')
-                ax01.plot_surface(XX, YY, mu, color='C1')
-                ax01.set_xlabel('Test Space (1st dim)')
-                ax01.set_ylabel('Test Space (2nd dim)')
-
-                ax10 = fig.add_subplot(223)
-                ax10.set_title('Predicted $\sigma$ over Test Space')
-                im1 = ax10.pcolormesh(XX, YY, sigma)
-                ax10.set_xlabel('Test Space (1st dim)')
-                ax10.set_ylabel('Test Space (2nd dim)')
-                plt.colorbar(im1, ax=ax10)
-
-                ax11 = fig.add_subplot(224, projection='3d')
-                ax11.set_title('Predicted $\sigma$ over Test Space')
-                ax11.plot_surface(XX, YY, sigma, color='C0')
-                ax11.set_xlabel('Test Space (1st dim)')
-                ax11.set_ylabel('Test Space (2nd dim)')
-            else:
-                fig,ax = plt.subplots(2,1, figsize=(4.25,7))
-                ax[0].set_title('Predicted $\mu$ over Test Space')
-                im0 = ax[0].pcolormesh(XX, YY, mu)
-                ax[0].set_xlabel('Test Space (1st dim)')
-                ax[0].set_ylabel('Test Space (2nd dim)')
-                plt.colorbar(im0, ax=ax[0])
-
-                ax[1].set_title('Predicted $\sigma$ over Test Space')
-                im1 = ax[1].pcolormesh(XX, YY, sigma)
-                ax[1].set_xlabel('Test Space (1st dim)')
-                ax[1].set_ylabel('Test Space (2nd dim)')
-                plt.colorbar(im1, ax=ax[1])
-            plt.tight_layout()
-
-        plt.show(block=block)
-
-        if ret_max:
-            return X[np.argmax(mu)]
-
+  
     def optXn(self, x_test, N, cost_function='maxDiff', predict_method='determ', data=None):
         '''
         Recursively computes N points for future testing.
@@ -252,16 +159,18 @@ class ABOptimizer:
         if N <= 0:
             return np.empty((0, self.D))
 
-        # Make x_test a 2D list of lists
+        # Make x_test 2D
         x_test = np.array(x_test).reshape(-1, self.D)
         
         # if data==None, copy self.data,
         # else, re-fit the pGPR to the new data 
         if data is None:
             data = self.data.copy()
+            top_level = True
         else:
             self.pGPR.fit(data, fix_hyperparameters=True)
-
+            top_level = False
+            
         # Get x_comp
         x_compare = get_x_compare(data, cost_function)
 
@@ -301,11 +210,151 @@ class ABOptimizer:
         
         #RECURSE!
         X_next = self.optXn(x_test, N, cost_function=cost_function, predict_method=predict_method, data=data)
-
         X_next = np.vstack((x_next, X_next)) # Stack best points
 
+        # Re-fit the pGPR to the actual data if top level
+        if top_level:
+            self.pGPR.fit(self.data, fix_hyperparameters=True, verbose=False)
+        
         return X_next
         
+    def plot(self, N=100, block=True, ret_max=False, X_next=None, surface2D=False, xNhl=None): # optNx
+        '''
+        Plot the observed points and fit over the test space
+
+        Parameters
+        ----------
+        N : int
+            Number of test points for plotting. Larger N creates a smoother plot
+        block : bool, optional
+            If True, blocks execution after plotting
+        ret_max : bool, optional
+            If True, returns the maximum over the test space
+        X_next : array_like, optional
+            If passed, plots the points in `X_next` over the test space
+
+        surface2D : bool, optional
+            If True, plots 3D surface plots
+        xNhl : bool, optional
+            If True, plots the next points
+        '''
+        
+        import matplotlib as mpl
+        mpl.use('TkAgg')
+        if surface2D:
+            from mpl_toolkits.mplot3d import Axes3D
+        import matplotlib.pyplot as plt
+
+        def plot_1D(X_ranges, X_next):
+            X = X_ranges[0]
+            mu, sigma = self.pGPR.predict(X, return_std=True)
+            
+            X.shape = (-1)
+            fig,ax = plt.subplots(2,1,sharex=True)
+            ax[0].scatter(self.data.X, self.pGPR.f_MAP, zorder=2)
+            ax[0].plot(X, mu, zorder=1)
+            ax[0].fill_between(X,
+                               mu + sigma,
+                               mu - sigma,
+                               alpha=0.2, color='C0',
+                               zorder=0)
+            ax[1].plot(X, mu + sigma)
+
+            if X_next is not None:
+                mu = self.pGPR.predict(X_next)
+                ax[0].scatter(X_next, mu, color='C1', zorder=3)
+
+            for axes in ax:
+                axes.set_xlim(*self.bounds[0])
+                
+            ax[-1].set_xlabel(self.var_names[0])
+            ax[0].set_ylabel('Relative Preference')
+            ax[1].set_ylabel('Acquisition Function')
+            
+            plt.tight_layout()
+
+        def plot_2D(X_ranges, X_next, surface2D):
+            XX, YY = np.meshgrid(*X_ranges)
+            X = np.hstack((XX.reshape(-1,1), YY.reshape(-1,1)))
+            
+            mu, sigma = self.pGPR.predict(X, return_std=True)
+
+            mu = mu.reshape(N,N)
+            sigma = sigma.reshape(N,N)
+
+            if not surface2D:
+                fig,ax = plt.subplots(2,1, figsize=(5,7), sharex=True, sharey=True)
+
+                im0 = ax[0].pcolormesh(XX, YY, mu)
+                cb0 = plt.colorbar(im0, ax=ax[0])
+                im1 = ax[1].pcolormesh(XX, YY, sigma)
+                cb1 = plt.colorbar(im1, ax=ax[1])
+
+                X_obs = np.array(self.data.X)
+                for axes in ax:
+                    axes.scatter(X_obs[:,0], X_obs[:,1], zorder=10, c='k', marker='+', label='Observed')
+                    if X_next is not None:
+                        axes.scatter(X_next[:,0], X_next[:,1], zorder=10, c='r', marker='x', label='Next')
+                    
+                    axes.set_xlim(*self.bounds[0])
+                    axes.set_ylim(*self.bounds[1])
+
+                ax[0].set_title('Predicted $\mu$ and $\sigma$')
+                cb0.set_label('$\mu$')
+                cb1.set_label('$\sigma$')
+
+                ax[0].legend(loc='upper center', bbox_to_anchor=(0.5,0),
+                             ncol=2)
+                
+                ax[-1].set_xlabel(self.var_names[0])
+                ax[-1].set_ylabel(self.var_names[1])
+
+                plt.tight_layout()
+
+            else:
+                fig = plt.figure(figsize=(8,7))
+                ax00 = fig.add_subplot(221)
+                ax00.set_title('Predicted $\mu$ over Test Space')
+                im0 = ax00.pcolormesh(XX, YY, mu)
+                ax00.set_xlabel('Test Space (1st dim)')
+                ax00.set_ylabel('Test Space (2nd dim)')
+                plt.colorbar(im0, ax=ax00)
+
+                ax01 = fig.add_subplot(222, projection='3d')
+                ax01.set_title('Predicted $\mu$ over Test Space')
+                ax01.plot_surface(XX, YY, mu, color='C1')
+                ax01.set_xlabel('Test Space (1st dim)')
+                ax01.set_ylabel('Test Space (2nd dim)')
+
+                ax10 = fig.add_subplot(223)
+                ax10.set_title('Predicted $\sigma$ over Test Space')
+                im1 = ax10.pcolormesh(XX, YY, sigma)
+                ax10.set_xlabel('Test Space (1st dim)')
+                ax10.set_ylabel('Test Space (2nd dim)')
+                plt.colorbar(im1, ax=ax10)
+
+                ax11 = fig.add_subplot(224, projection='3d')
+                ax11.set_title('Predicted $\sigma$ over Test Space')
+                ax11.plot_surface(XX, YY, sigma, color='C0')
+                ax11.set_xlabel('Test Space (1st dim)')
+                ax11.set_ylabel('Test Space (2nd dim)')
+            plt.tight_layout()
+            
+
+        X_ranges = [np.linspace(self.bounds[i,0], self.bounds[i,1], N) for i in range(self.D)]
+        X_next = np.array(X_next).reshape(-1,self.D)
+        
+        if self.D == 1:
+            plot_1D(X_ranges, X_next)
+
+        if self.D == 2:
+            plot_2D(X_ranges, X_next, surface2D)        
+
+        plt.show(block=block)
+
+        if ret_max:
+            return X[np.argmax(mu)]
+
     def log_graph(self, logdir):
         '''
         Log the TF graph to file.
@@ -318,7 +367,7 @@ class ABOptimizer:
         tf.summary.FileWriter(logdir, graph=self.graph)
 
     
-def test(N=50, M=10, D=2):
+def test(N=50, M=20, D=1):
     def test_func(x, y, sigma=0.5):
         '''
         Returns 1 if y is prefered to x, 0 else
@@ -331,8 +380,8 @@ def test(N=50, M=10, D=2):
     X = np.random.rand(N,D) * np.diff(bounds).T + bounds[:,0]
     pairs = [list(np.random.choice(N,2,replace=False)) for i in range(M)]
     length_scale = [1] * D
-    
-    ABOpt = ABOptimizer(bounds, length_scale=length_scale, fit_hyperparameters=True)
+
+    ABOpt = ABOptimizer(bounds, var_names=None, length_scale=length_scale, fit_hyperparameters=False)
 
     for pair in pairs:
         a, b = X[pair[0]], X[pair[1]]
@@ -341,6 +390,13 @@ def test(N=50, M=10, D=2):
 
     ABOpt.fit()
 
+    if D == 1: X_next = [[-0.5, 0, 0.5]]
+    if D == 2: X_next = [[0,0],[-1,-1],[1,1],[-1,1],[1,-1]]
+    
+    #ABOpt.plot(X_next=X_next)
+
+    #return
+    
     # Test optXn
     XtestSp     = np.linspace(bounds[0,0], bounds[0,1], 12).reshape(-1,D)
     
@@ -351,12 +407,8 @@ def test(N=50, M=10, D=2):
 
     X_next = ABOpt.optXn(XtestSp, N, cost_function=costFun, predict_method=outcomePred)
     print(X_next)
-    
-    XtestSp     = np.vstack((np.array(ABOpt.data.X), XtestSp))
-    #ABOpt.optXn_simple(XtestSp, xnN, costFun=costFun, outcomePred=outcomePred, printStep=printStep)
-    
-    #ABOpt.plot()
-    #ABOpt.log_graph('graph')    
-    
+  
+    ABOpt.plot(X_next=X_next)
+        
 if __name__ == '__main__':
-    test(D=1, M=20)
+    test()
