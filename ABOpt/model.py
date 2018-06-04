@@ -6,9 +6,6 @@ from scipy.special import erf
 from ABOpt import data_structs, kernels
 from ABOpt.probit_gpr import ProbitGPR
 
-#import os; os.environ['TF_CPP_MIN_LOG_LEVEL'] = '1'            # Filter out TF log warnings
-#import warnings; warnings.simplefilter("ignore", UserWarning)  # Filter out TF UserWarning
-
 class ABOptimizer:
     '''
     AB Optimizer
@@ -67,7 +64,6 @@ class ABOptimizer:
         '''
         self.pGPR.fit(self.data)
 
-    #def plot(self, N=100, block=True, ret_max=False):                          # dev
     def plot(self, N=100, block=True, ret_max=False, surface2D=False, xNhl=None): # optNx
         import matplotlib as mpl
         mpl.use('TkAgg')
@@ -155,272 +151,6 @@ class ABOptimizer:
 
         if ret_max:
             return X[np.argmax(mu)]
-
-    def observeFit(self, xTest, xComp, outPred, tol=1e-7, maxiter=5e2, verbose=True):
-        '''
-
-        Parameters
-        ----------
-        xTest : array_like
-            Test point
-        xComp : array_like
-            Comparison point
-        outPred : str
-            Method for determining winner of comparison
-        tol : float
-        maxiter : float
-        verbose : bool
-        
-        Returns
-        -------
-        pref : int
-            Preference between test and comparison points
-        '''
-        
-        # Create observe copy of data struct
-        self.dataObv.X = self.data.X.copy()
-        self.dataObv.pairs = self.data.pairs.copy()
-        self.dataObv.ranks = self.data.ranks.copy()
-
-        # Observe x_test and x_comp comparison, with preference per outcome prediction method
-        if outPred == 'direct':
-            self.dataObv[xTest,xComp] = 0
-            pref = 0
-        elif outPred == 'determ':
-            muTC = self.predict(np.vstack((xTest,xComp))) # use Observe=False
-            f_xTest = muTC[0]
-            f_xComp = muTC[1]
-            Zi = (f_xTest - f_xComp)/(np.sqrt(2.)*self.sigma)
-            p = 0.5 * (1. + erf(Zi/np.sqrt(2.)))
-            if p >= 0.5:
-                self.dataObv[xTest,xComp] = 0
-                pref = 0
-            else:
-                self.dataObv[xTest,xComp] = 1
-                pref = 1
-        elif outPred == 'determOpp': # gives opposite prediction of 'determ'
-            muTC = self.predict(np.vstack((xTest,xComp))) # use Observe=False
-            f_xTest = muTC[0]
-            f_xComp = muTC[1]
-            Zi = (f_xTest - f_xComp)/(np.sqrt(2.)*self.sigma)
-            p = 0.5 * (1. + erf(Zi/np.sqrt(2.)))
-            if p >= 0.5:
-                self.dataObv[xTest,xComp] = 1
-                pref = 1
-            else:
-                self.dataObv[xTest,xComp] = 0
-                pref = 0
-
-        # Create a,b for tf feed_dict 
-        pairs = np.array(self.dataObv.pairs)
-        aObv, bObv = [], []
-        for i in range(pairs.shape[0]):
-            if self.dataObv.ranks[i] == 0:
-                aObv.append(pairs[i,0])
-                bObv.append(pairs[i,1])
-            else:
-                aObv.append(pairs[i,1])
-                bObv.append(pairs[i,0])
-        
-        # Newton-Raphson Recursion
-        feed_dict = {self.tf['X'] : self.dataObv.X,
-                     self.tf['a'] : aObv,
-                     self.tf['b'] : bObv}
-        
-        with tf.Session(graph=self.graph) as sess:
-            # Init
-            sess.run(self.tf['init'], feed_dict=feed_dict)
-
-            # Compute observe fMAP
-            if verbose: print('fitting observe fMAP...', end=' ', flush=True)
-            iters, dt = self._minimize(sess, [self.tf['loss'], self.tf['f_opt']], feed_dict)
-            if verbose: print('done. {} iterations ({:.3f}s)'.format(iters, dt))
-                    
-            # Save observe f_MAP, observe H_MAP
-            self.f_MAPobv, self.H_MAPobv = sess.run([self.tf['f'],self.tf['H']], feed_dict=feed_dict)
-
-        return pref
-
-    def optXn_simple(self, XtestSp, xnN, costFun='maxDiff', outcomePred='determ', plotXn=False, printStep=False):
-        '''
-        Determine next N optimal points to sample
-
-        Parameters
-        ----------
-        XtestSp : array_like
-            List or array of potential test points
-        xnN : int
-            Number of new points
-        costFun : str {'maxMean', 'maxDiff', 'minUnc', 'minUncMax'}
-            Cost function used to determin next N points.
-        outcomePred : str {'direct', 'determ', 'determOpp'}
-            How the winner of the comparison points is determined
-        plotXn : bool
-            If true, plots the update surface as it goes
-        printStep : 
-            If true, prints every single comparison
-
-        Returns
-        -------
-        
-        '''
-        def get_x_compare(X, costFun):
-            '''
-            Returns comparison point
-
-            Parameters
-            ----------
-            data : ABData object
-                AB data structure containing past observations
-            costFun : str
-                Method used for selecting comparison point
-
-            Returns
-            -------
-            x_comp : np.array
-                Comparison point
-            '''
-            mu, sigma = self.pGPR.predict(X, return_std=True)
-            
-            if costFun == 'maxMean' or costFun == 'maxDiff':
-                x_comp = X[mu.argmax()]  #data.X[fmap.argmax()]
-
-            elif costFun == 'minUnc':
-                x_comp = X[sigma.argmin()] #data.X[sigmap.argmin()]
-
-            elif costFun == 'minUncMax':
-                x_comp = X[sigma.argmax()] #data.X[sigmap.argmax()]
-
-            return x_comp
-        
-        XtestSp = XtestSp.reshape(-1, self.D) # ensure 2D test space
-        XtestList = XtestSp.tolist()
-        
-        X0          = self.pGPR.data.X.copy()
-        pairs0      = self.pGPR.data.pairs.copy()
-        ranks0      = self.pGPR.data.ranks.copy()
-        fmap0       = self.pGPR.f_MAP.copy()
-        mu0, sigma0 = self.pGPR.predict(XtestSp, return_std=True)
-        
-        # Setup alternating outcomePred, if user gives list ['out1','out2',ratio12]
-        if type(outcomePred) == list:
-            out1 = outcomePred[0]
-            out2 = outcomePred[1]
-            outRatio = outcomePred[2]
-            out1ct = 0
-            opAlt = True
-        else:
-            opAlt = False
-
-        # xN loop
-        t0 = datetime.now()
-        for xn in range(xnN):
-
-            if plotXn == True:
-                print('xN iteration %d:\n'%(xn+1))
-
-            _x_comp = get_x_compare(self.pGPR.data.X, costFun)
-            
-            # Alternate outcome prediction, if required
-            if opAlt == True:
-                if out1ct == outRatio:
-                    outcomePred = out2
-                    out1ct = 0
-                else:
-                    outcomePred = out1
-                    out1ct += 1
-
-            import ipdb; ipdb.set_trace()
-            # Test space grid stepping loop
-            Xgrid = [x for x in XtestList if x not in self.pGPR.data.X]
-            x_steps = []
-
-            tstep = datetime.now()
-            for x_step in Xgrid:
-
-                # Observe the Updated fit for comparing x_step to x_comp
-                pref = self.observeFit(x_step,x_comp,outcomePred,verbose=False)
-
-                # Calculate cost for observed Updated fit and prediction over X test space
-                if costFun == 'maxMean':
-                    means = self.predict(XtestSp,observe=True)
-                    cost = means.max()
-                elif costFun == 'maxDiff':
-                    means = self.predict(XtestSp,observe=True)
-                    f_xstep = means[XtestList.index(x_step)]
-                    f_xcomp = means[XtestList.index(x_comp)]
-                    cost = f_xstep - f_xcomp
-                elif costFun == 'minUnc' or costFun == 'minUncMax':
-                    _,stds = self.predict(XtestSp,return_std=True,observe=True)
-                    cost = np.sum(stds)
-
-                # Store step observation results
-                x_steps.append([x_step,pref,cost])
-
-                # Print step observation results, if user requests
-                if printStep == True:
-                    if len(x_steps) == 1:
-                        print('Test space grid stepping  [costFunc: %s, outPred: %s]'%(costFun,outcomePred))
-                    print('step time: %.2f'%((datetime.now()-tstep).total_seconds()),
-                          '- X_step:',np.array(x_step, dtype=np.float32),
-                          'X_comp:',np.array(x_comp, dtype=np.float32),
-                          '- pref:',np.array([x_step,x_comp][pref], dtype=np.float32),
-                          '- cost: %.3f'%(cost))
-                    tstep = datetime.now()
-            if printStep == True:
-                print()
-
-            # Determine step with best observed results
-            costs = np.array([st[2] for st in x_steps])
-
-            if costFun == 'maxMean' or costFun == 'maxDiff':
-                bestInd = costs.argmax()
-            elif costFun == 'minUnc' or costFun == 'minUncMax':
-                bestInd = costs.argmin()
-
-            bestXstep = x_steps[bestInd][0]
-            bestPref = x_steps[bestInd][1]
-
-            # Update fit to the best step and prediction over X test space
-            self.observe(bestXstep,x_comp,bestPref)
-            self.fit(verbose=False)
-
-            # Plot and print Updated fit, if user requests or last xN loop
-            if xn == (xnN-1) or plotXn == True:
-                self.plot(block=False,xNhl=(xn+1))
-
-                print('-- Initial fit and prediction over test space --')
-                print('X:',*[np.array(x,dtype=np.float32) for x in X0])
-                print('Pairs:',*[p for p in pairs0])
-                print('Ranks:',*[r for r in ranks0])
-                if costFun == 'maxMean' or costFun == 'maxDiff':
-                    mmax = mu0.max()
-                    xmmaxi = np.argwhere(mu0 == mmax)[0][0]
-                    print('Test space prediction: max mean = %.3f at X ='%(mmax),
-                          XtestSp[xmmaxi].astype(np.float32))
-                elif costFun == 'minUnc' or costFun == 'minUncMax':
-                    stds_sum = np.sum(sigma0)
-                    print('Test space prediction: sum of std devs = %.3f'%(stds_sum))
-
-                print('\n-- Updated fit and prediction over test space --')
-                print('X:',*[np.array(x,dtype=np.float32) for x in self.data.X])
-                print('Pairs:',*[p for p in self.data.pairs])
-                print('Ranks:',*[r for r in self.data.ranks])
-                if costFun == 'maxMean' or costFun == 'maxDiff':
-                    mu = self.predict(XtestSp)
-                    mmax = mu.max()
-                    xmmaxi = np.argwhere(mu == mmax)[0][0]
-                    print('Test space prediction: max mean = %.3f at X ='%(mmax),
-                          XtestSp[xmmaxi].astype(np.float32))
-                elif costFun == 'minUnc' or costFun == 'minUncMax':
-                    mu, sigma = self.predict(XtestSp, return_std=True)
-                    stds_sum = np.sum(sigma)
-                    print('Test space prediction: sum of std devs = %.3f'%(stds_sum))
-                print('\n')
-
-
-        print('Total run time: %.1f sec'%((datetime.now()-t0).total_seconds()))
-          
 
     def optXn(self, x_test, N, cost_function='maxDiff', predict_method='determ', data=None):
         '''
@@ -593,11 +323,8 @@ def test(N=50, M=10, D=2):
         '''
         Returns 1 if y is prefered to x, 0 else
         '''
-        if (np.sum(x**2)+np.random.normal(0,sigma)) > (np.sum(y**2)+np.random.normal(0,sigma)):
-            return 1 # > is true
-        else:
-            return 0 # > is false
-
+        return (np.sum(x**2)+np.random.normal(0,sigma)) > (np.sum(y**2)+np.random.normal(0,sigma))
+        
     np.random.seed(1)
     bounds = np.array([[-2.,2.]] * D)
     
@@ -605,7 +332,7 @@ def test(N=50, M=10, D=2):
     pairs = [list(np.random.choice(N,2,replace=False)) for i in range(M)]
     length_scale = [1] * D
     
-    ABOpt = ABOptimizer(bounds, length_scale=length_scale, fit_hyperparameters=False)
+    ABOpt = ABOptimizer(bounds, length_scale=length_scale, fit_hyperparameters=True)
 
     for pair in pairs:
         a, b = X[pair[0]], X[pair[1]]
