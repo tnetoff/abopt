@@ -60,8 +60,9 @@ class Product(KernelOperator):
 # Kernels
 #--------------------------------------------------------
 class RBF(Kernel):
-    def __init__(self, length_scale=1.0, length_scale_bounds=(1e-5, 1e5), dtype=tf.float32, trainable=True):
+    def __init__(self, length_scale=[1.0], length_scale_bounds=(1e-5, 1e5), dtype=tf.float32, trainable=True):
         self.dtype = dtype
+        length_scale = np.array(length_scale).reshape(-1)
         self.log_length_scale = tf.Variable(np.log(length_scale), dtype=self.dtype)
         self.length_scale_bounds = length_scale_bounds
 
