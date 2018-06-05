@@ -27,6 +27,7 @@ class ABOptimizer:
         self.bounds = np.array(bounds).reshape(-1,2)   # Bounds is assumed to be Dx2
         self.D      = self.bounds.shape[0]
         self.pGPR   = ProbitGPR(D                   = self.D,
+                                length_scale        = length_scale,
                                 fit_hyperparameters = fit_hyperparameters)
 
         self.var_names = var_names
