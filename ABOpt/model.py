@@ -80,7 +80,11 @@ class ABOptimizer:
         Returns
         -------
         X_next : array
-            NxD array of points
+            (N, D) array of next points
+        X_compare : array
+            (N, D) array of comparison points
+        Prefs : array
+            (N,) array of predicted preferences
         '''
         def get_x_compare(data, cost_function):
             '''
@@ -136,7 +140,7 @@ class ABOptimizer:
                 if predict_method == 'determOpp':
                     pref = not pref
 
-                pref = 1 * pref # Convert pref to 0/1
+                pref = int(1 * pref) # Convert pref to integer 0/1
                 
             return pref
 
@@ -176,7 +180,7 @@ class ABOptimizer:
 
 
         if N <= 0:
-            return np.empty((0, self.D))
+            return np.empty((0, self.D)), np.empty((0, self.D)), np.empty((0), dtype=np.int32)
 
         # Make X_test 2D
         X_test = np.array(X_test).reshape(-1, self.D)
@@ -224,18 +228,25 @@ class ABOptimizer:
             
         # Remove x_next from X_test, augment data, recurse
         data[X_test[ind], x_compare] = prefs[ind] # Augment data with predicted comparison
-        X_test = np.delete(X_test, ind, 0)      # Remove best point from X_test
-        N -= 1                                  # Decrement N
+        X_test = np.delete(X_test, ind, 0)        # Remove best point from X_test
+        N -= 1                                    # Decrement N
         
         #RECURSE!
-        X_next = self.get_optimal_next_N(X_test, N, cost_function=cost_function, predict_method=predict_method, data=data)
-        X_next = np.vstack((x_next, X_next)) # Stack best points
-
+        X_next, X_compare, Prefs = self.get_optimal_next_N(X_test         = X_test,
+                                                           N              = N,
+                                                           cost_function  = cost_function,
+                                                           predict_method = predict_method,
+                                                           data           = data)
+        # Stack everything
+        X_next    = np.vstack((x_next, X_next)) # Stack best points
+        X_compare = np.vstack((x_compare, X_compare))
+        Prefs     = np.hstack((prefs[i], Prefs))
+        
         # Re-fit the pGPR to the actual data if top level
         if top_level:
             self.pGPR.fit(self.data, fix_hyperparameters=True, verbose=False)
         
-        return X_next
+        return X_next, X_compare, Prefs
         
     def plot(self, N=100, block=True, ret_max=False, X_next=None, surface2D=False, xNhl=None): # optNx
         '''
@@ -387,7 +398,7 @@ class ABOptimizer:
         tf.summary.FileWriter(logdir, graph=self.graph)
 
     
-def test(N=50, M=21, D=1):
+def test(N=50, M=20, D=1):
     def test_func(x, y, sigma=0.5):
         '''
         Returns 1 if y is prefered to x, 0 else
@@ -399,7 +410,7 @@ def test(N=50, M=21, D=1):
     
     X = np.random.rand(N,D) * np.diff(bounds).T + bounds[:,0]
     pairs = [list(np.random.choice(N,2,replace=False)) for i in range(M)]
-    length_scale = [10] * D
+    length_scale = [1] * D
 
     ABOpt = ABOptimizer(bounds, var_names=None, length_scale=length_scale, fit_hyperparameters=True)
 
@@ -413,14 +424,14 @@ def test(N=50, M=21, D=1):
     #if D == 1: X_next = [[-0.5, 0, 0.5]]
     #if D == 2: X_next = [[0,0],[-1,-1],[1,1],[-1,1],[1,-1]]
     
-    ABOpt.plot()
+    #ABOpt.plot()
 
-    return
+    #return
     
     # Test optXn
-    XtestSp     = np.linspace(bounds[0,0], bounds[0,1], 12).reshape(-1,D)
+    XtestSp     = np.linspace(bounds[0,0], bounds[0,1], 4).reshape(-1,D)
     
-    N           = 4
+    N           = 2
     costFun     = 'maxDiff'
     outcomePred = 'determ'
     printStep   = True
