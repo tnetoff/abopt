@@ -464,8 +464,6 @@ def test(N=50, M=20, D=2):
     mmax = ABOpt.plot(ret_max=True, block=False)
     print(mmax)
     
-    return
-    
     # Test optXn
     XtestSp     = np.linspace(bounds[0,0], bounds[0,1], 4).reshape(-1,D)
     
