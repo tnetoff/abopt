@@ -1,5 +1,5 @@
 # AB Optimization 
-![v0.4.1](https://d25lcipzij17d.cloudfront.net/badge.svg?id=gh&type=6&v=0.4.1&x2=0)
+![v0.4.2](https://d25lcipzij17d.cloudfront.net/badge.svg?id=gh&type=6&v=0.4.2&x2=0)
 
 **Copywrite ©2018. All Rights Reserved.** *This software is not licensed; under no circumstances can this software be copied, modified, or distribuited without the express consent of its creators.*
 
