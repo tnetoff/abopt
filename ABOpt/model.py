@@ -262,11 +262,17 @@ class ABOptimizer:
             If True, returns the maximum over the test space
         X_next : array_like, optional
             If passed, plots the points in `X_next` over the test space
-
         surface2D : bool, optional
             If True, plots 3D surface plots
         xNhl : bool, optional
             If True, plots the next points
+
+        Returns
+        -------
+        X : array_like
+            Maximum parameter value over the test space. Only returned if `ret_max=True`
+        mu : float
+            Maximum predicted mean over the test space. Only returned if `ret_max=True`
         '''
         
         import matplotlib as mpl
@@ -304,6 +310,8 @@ class ABOptimizer:
             
             plt.tight_layout()
 
+            return X, mu
+            
         def plot_2D(X_ranges, X_next, surface2D):
             XX, YY = np.meshgrid(*X_ranges)
             X = np.hstack((XX.reshape(-1,1), YY.reshape(-1,1)))
@@ -371,20 +379,21 @@ class ABOptimizer:
                 ax11.set_ylabel('Test Space (2nd dim)')
             plt.tight_layout()
             
-
+            return X, mu
+            
         X_ranges = [np.linspace(self.bounds[i,0], self.bounds[i,1], N) for i in range(self.D)]
         if X_next is not None: X_next = np.array(X_next).reshape(-1,self.D)
         
         if self.D == 1:
-            plot_1D(X_ranges, X_next)
+            X, mu = plot_1D(X_ranges, X_next)
 
         if self.D == 2:
-            plot_2D(X_ranges, X_next, surface2D)        
+            X, mu = plot_2D(X_ranges, X_next, surface2D)        
 
         plt.show(block=block)
 
         if ret_max:
-            return X[np.argmax(mu)]
+            return X[np.argmax(mu)], np.max(mu)
 
     def log_graph(self, logdir):
         '''
@@ -424,9 +433,10 @@ def test(N=50, M=20, D=1):
     #if D == 1: X_next = [[-0.5, 0, 0.5]]
     #if D == 2: X_next = [[0,0],[-1,-1],[1,1],[-1,1],[1,-1]]
     
-    #ABOpt.plot()
-
-    #return
+    mmax = ABOpt.plot(ret_max=True, block=False)
+    print(mmax)
+    
+    return
     
     # Test optXn
     XtestSp     = np.linspace(bounds[0,0], bounds[0,1], 4).reshape(-1,D)
