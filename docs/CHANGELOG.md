@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2018-07-30
+### Added
+* Added GP-UCB criteria for selection of next points
+### Fixed
+* Fixed `ret_max` argument to `ABOptimizer.plot()`
+### Changed
+* Renamed `model.py` --> `ab_optimizer.py`
+
 ## [0.4.2] - 2018-06-06
 ### Changed
 * `ABOptimizer.get_optimal_next_N` now returns `X_compare` and `Prefs` (in addition to `X_next`)

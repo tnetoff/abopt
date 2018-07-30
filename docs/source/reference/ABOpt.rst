@@ -28,7 +28,7 @@ ABOpt\.kernels module
 ABOpt\.model module
 -------------------
 
-.. automodule:: ABOpt.model
+.. automodule:: ABOpt.ab_optimizer
     :members:
     :undoc-members:
     :show-inheritance:
