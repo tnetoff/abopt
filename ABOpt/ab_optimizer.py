@@ -20,6 +20,11 @@ class ABOptimizer:
     fit_hyperparameters : boolean, optional
         If true, attemps to fit hyperparameters by maximizing the likelihood
         of the evidence.
+        
+    Examples
+    ----------
+    >>> import ABOpt
+    >>> Opt=ABOpt.ABOptimizer(bounds=[[20, 100], [100,500]], length_scale=[2,20], var_names=['Frequency (Hz)','Pulse Width (muSec)'], fit_hyperparameters=True)
     '''
     
     def __init__(self, bounds, var_names=None, length_scale=None, fit_hyperparameters=True):
@@ -60,7 +65,7 @@ class ABOptimizer:
         '''
         self.pGPR.fit(self.data)
 
-    def get_optimal_next_N(self, X_test, N, cost_function='maxDiff', predict_method='determ', data=None):
+    def get_optimal_next_N(self, X_test, N, cost_function='maxDiff', predict_method='determ', data=None, alpha=1):
         '''
         Recursively computes the optimal next N points for testing
 
@@ -70,12 +75,14 @@ class ABOptimizer:
             MxD array of candidate points
         N : int
             Number of next points to return
-        cost_function : str, {'maxDiff','maxMean','minUnc','minUncMax'}, optional
+        cost_function : str, {'maxDiff','maxMean','minUnc','minUncMax', 'LCB', 'UCB'}, optional
             Cost function for determine optimal next points
         predict_method : str, {'direct','determ','determOpp'}, optional
             Method for predicting preference outcome between two points
         data : ABData object, optional
             Internal ABData object used during recursion.
+        alpha : LCB & UCB Coefficient
+            Balances mean and standard deviation in lower conficence bound estimation (LCB), cost=mu-alpha*sigma
 
         Returns
         -------
@@ -86,7 +93,7 @@ class ABOptimizer:
         Prefs : array
             (N,) array of predicted preferences
         '''
-        def get_x_compare(data, cost_function):
+        def get_x_compare(data, cost_function, alpha):
             '''
             Returns comparison point
 
@@ -94,9 +101,11 @@ class ABOptimizer:
             ----------
             data : ABData object
                 AB data structure containing past observations
-            cost_function : str {'maxMean', 'maxDiff', 'minUnc', 'minUncMax'}
+            cost_function : str {'maxMean', 'maxDiff', 'minUnc', 'minUncMax', 'LCB', 'UCB}
                 Method used for selecting comparison point
-
+            alpha : LCB/UCB coefficeint
+                cost = mu + alpha*sigma
+            
             Returns
             -------
             x_compare : np.array
@@ -112,7 +121,15 @@ class ABOptimizer:
 
             elif cost_function == 'minUncMax':
                 x_compare = data.X[sigma.argmax()] #data.X[sigmap.argmax()]
-
+                
+            elif cost_function == 'LCB':
+                AcquistionFunction = mu - alpha*sigma
+                x_compare = data.X[AcquistionFunction.argmax()]
+           
+            elif cost_function == 'UCB':
+                AcquistionFunction = mu + alpha*sigma
+                x_compare = data.X[AcquistionFunction.argmax()]                
+            
             return x_compare
 
         def predict_outcome(x_test, x_compare, predict_method):
@@ -144,7 +161,7 @@ class ABOptimizer:
                 
             return pref
 
-        def compute_cost(data, x_test, x_compare, cost_function):
+        def compute_cost(data, x_test, x_compare, cost_function, alpha):
             '''
             Computes the cost of a given test point after fitting
             
@@ -156,6 +173,8 @@ class ABOptimizer:
                 Test and comparison points, 1xD arrays
             cost_function : str
                 Cost function
+            alpha : float
+                Coefficeint for LCB & UCB, cost=mu+alpha*sigma
 
             Returns
             -------
@@ -175,7 +194,15 @@ class ABOptimizer:
             elif cost_function == 'minUnc' or cost_function == 'minUncMax':
                 _, sigma = self.pGPR.predict(data.X, return_std=True)
                 cost = np.sum(sigma)
+                
+            elif cost_function == 'LCB':
+                mu, sigma = self.pGPR.predict(data.X, return_std=True)
+                cost = np.sum(mu)-alpha*np.sum(sigma)
 
+            elif cost_function == 'UCB':
+                mu, sigma = self.pGPR.predict(data.X, return_std=True)
+                cost = np.sum(mu)+alpha*np.sum(sigma)
+                
             return cost
 
 
@@ -195,7 +222,7 @@ class ABOptimizer:
             top_level = False
             
         # Get x_comp
-        x_compare = get_x_compare(data, cost_function)
+        x_compare = get_x_compare(data, cost_function, alpha)
 
         # Loop over X_test, determine value of each test point
         prefs = np.zeros(X_test.shape[0], dtype=np.int)
@@ -217,10 +244,10 @@ class ABOptimizer:
             self.pGPR.fit(test_data, fix_hyperparameters=True, verbose=False)
 
             # Compute the cost for X_test[i]
-            costs[i] = compute_cost(test_data, X_test[i], x_compare, cost_function)
+            costs[i] = compute_cost(test_data, X_test[i], x_compare, cost_function, alpha)
             
         # Determine best next point according to the cost function
-        if cost_function in ['maxMean', 'maxDiff']:
+        if cost_function in ['maxMean', 'maxDiff', 'UCB']:
             ind = costs.argmax()
         else:
             ind = costs.argmin()
@@ -262,11 +289,17 @@ class ABOptimizer:
             If True, returns the maximum over the test space
         X_next : array_like, optional
             If passed, plots the points in `X_next` over the test space
-
         surface2D : bool, optional
             If True, plots 3D surface plots
         xNhl : bool, optional
             If True, plots the next points
+
+        Returns
+        -------
+        X : array_like
+            Maximum parameter value over the test space. Only returned if `ret_max=True`
+        mu : float
+            Maximum predicted mean over the test space. Only returned if `ret_max=True`
         '''
         
         import matplotlib as mpl
@@ -304,6 +337,8 @@ class ABOptimizer:
             
             plt.tight_layout()
 
+            return X, mu
+            
         def plot_2D(X_ranges, X_next, surface2D):
             XX, YY = np.meshgrid(*X_ranges)
             X = np.hstack((XX.reshape(-1,1), YY.reshape(-1,1)))
@@ -371,20 +406,22 @@ class ABOptimizer:
                 ax11.set_ylabel('Test Space (2nd dim)')
             plt.tight_layout()
             
-
+            return X, mu
+            
         X_ranges = [np.linspace(self.bounds[i,0], self.bounds[i,1], N) for i in range(self.D)]
+
         if X_next is not None: X_next = np.array(X_next).reshape(-1,self.D)
         
         if self.D == 1:
-            plot_1D(X_ranges, X_next)
+            X, mu = plot_1D(X_ranges, X_next)
 
         if self.D == 2:
-            plot_2D(X_ranges, X_next, surface2D)        
+            X, mu = plot_2D(X_ranges, X_next, surface2D)        
 
         plt.show(block=block)
 
         if ret_max:
-            return X[np.argmax(mu)]
+            return X[np.argmax(mu)], np.max(mu)
 
     def log_graph(self, logdir):
         '''
@@ -398,7 +435,7 @@ class ABOptimizer:
         tf.summary.FileWriter(logdir, graph=self.graph)
 
     
-def test(N=50, M=20, D=1):
+def test(N=50, M=20, D=2):
     def test_func(x, y, sigma=0.5):
         '''
         Returns 1 if y is prefered to x, 0 else
@@ -424,22 +461,22 @@ def test(N=50, M=20, D=1):
     #if D == 1: X_next = [[-0.5, 0, 0.5]]
     #if D == 2: X_next = [[0,0],[-1,-1],[1,1],[-1,1],[1,-1]]
     
-    #ABOpt.plot()
-
-    #return
+    mmax = ABOpt.plot(ret_max=True, block=False)
+    print(mmax)
     
     # Test optXn
     XtestSp     = np.linspace(bounds[0,0], bounds[0,1], 4).reshape(-1,D)
     
     N           = 2
-    costFun     = 'maxDiff'
+    costFun     = 'UCB'
     outcomePred = 'determ'
     printStep   = True
+    alpha = 1
 
-    X_next = ABOpt.get_optimal_next_N(XtestSp, N, cost_function=costFun, predict_method=outcomePred)
+    X_next = ABOpt.get_optimal_next_N(XtestSp, N, cost_function=costFun, predict_method=outcomePred, alpha=alpha)
     print(X_next)
   
-    ABOpt.plot(X_next=X_next)
+    ABOpt.plot(X_next=X_next[0])
         
 if __name__ == '__main__':
     test()
