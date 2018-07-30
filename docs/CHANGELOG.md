@@ -1,11 +1,3 @@
-# TODO
-* Optimizer
-  * Implement 2nd order optimization method
-* Hyperparameters
-  * Implement basic hyperparameter learning
-  * Implement concurrent hyperparameter learning (Learn both f and theta at the same time)
-* Test the efficiency of using tf.erf vs tf.dist.norm
-    
 # Changelog
 All notable changes to this project will be documented in this file.
 
