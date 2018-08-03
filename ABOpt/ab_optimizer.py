@@ -2,7 +2,7 @@ import numpy as np
 import tensorflow as tf
 from datetime import datetime
 
-from ABOpt import data_structs, kernels
+from ABOpt import data_structs, tf_kernels
 from ABOpt.probit_gpr import ProbitGPR
 
 class ABOptimizer:

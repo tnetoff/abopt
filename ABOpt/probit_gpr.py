@@ -2,44 +2,118 @@ import numpy as np
 import tensorflow as tf
 from datetime import datetime
 
-from ABOpt import data_structs, kernels
+from ABOpt import data_structs, tf_kernels
 from ABOpt.newton_raphson import NewtonRaphsonOptimizer
+
+from sklearn.gaussian_process import kernels as sk_kernels
+from scipy.stats import norm
 
 #import os; os.environ['TF_CPP_MIN_LOG_LEVEL'] = '1'            # Filter out TF log warnings
 #import warnings; warnings.simplefilter("ignore", UserWarning)  # Filter out TF UserWarning
 
 class ProbitGPR:
-    '''
-    Probit Gaussian Process Regressor
-    
-    Parameters
-    ----------
-    D : int
-        Dimensionality of the data
-    kernel : kernel object
-        The kernel specifying the covariance function of the GP. If None, 
-        the kernel “RBF(1.0)” is used as default.
-        NOT YET WORKING
-    length_scale : float or array_like
-        Length scale. If vector, must be length D, where D is the dimension.
-    sigma : float
-        Comparison noise.
-    alpha : float
-        Value added to the diagonal of the kernel matrix during fitting. Small values
-        help to prevent numerical instabilities
-    fit_hyperparameters : boolean
-        If true, attemps to fit hyperparameters by maximizing the likelihood
-        of the evidence.
-    '''
-    
-    def __init__(self, D, kernel=None, length_scale=None, sigma=1, alpha=1e-5, fit_hyperparameters=True):
-        self.D                   = D
-        self.kernel              = kernel
-        self.length_scale        = length_scale
-        self.sigma                   = sigma
-        self.alpha                   = alpha
-        self.fit_hyperparameters = fit_hyperparameters
-        self.data                = data_structs.ABData()
+    def __init__(self, D, kernel=None, length_scale=None, sigma=1, alpha=1e-5, fit_hyperparameters=True, n_restarts_optimizer=25, backend='TensorFlow'):
+        '''
+        Probit Gaussian Process Regressor
+        
+        Parameters
+        ----------
+        D : int
+            Dimensionality of the data
+        kernel : kernel object
+            The kernel specifying the covariance function of the GP. If None, 
+            the kernel “RBF(1.0)” is used as default.
+            NOT YET WORKING
+        length_scale : float or array_like
+            Length scale. If vector, must be length D, where D is the dimension.
+        sigma : float
+            Comparison noise.
+        alpha : float
+            Value added to the diagonal of the kernel matrix during fitting. Small values
+            help to prevent numerical instabilities
+        fit_hyperparameters : boolean
+            If true, attemps to fit hyperparameters by maximizing the likelihood
+            of the evidence.
+        n_restarts_optimizer : int
+            Number of restarts for optimizer
+        backend : str {'TensorFlow, 'Numeric'}
+            Backend
+        '''
+        if backend == 'TensorFlow':
+            self.backend = TFBackend(D, kernel, length_scale, sigma, alpha, fit_hyperparameters, n_restarts_optimizer)
+        elif backend == 'Numeric':
+            self.backend = NumericBackend(D, kernel, length_scale, sigma, alpha, fit_hyperparameters, n_restarts_optimizer)
+            
+    def fit(self, data, tol=1e-7, maxiter=5e2, verbose=True, fix_hyperparameters=False):
+        '''
+        Fit the model by MAP estimation
+
+        Parameters
+        ----------
+        data : ABOpt data structure OR (a, b, r) tuple
+            Data structure containing comparison points and ranks OR
+            tuple of lists of comparison points (a,b) and ranks (r)
+        tol : float, optional
+            Relative error in MAP estimation for termination
+        maxiter : int, optional
+            Maximum number of iterations to perform. 
+        fix_hyperparameters : bool, optional
+            If True, does not re-fit hyperparameters
+        '''
+        self.backend.fit(data, tol, maxiter, verbose, fix_hyperparameters)
+
+    def predict(self, X, return_std=False, return_cov=False):
+        '''
+        Compute the predicted mean and covariance at X
+        
+        Parameters
+        ----------
+        X : array-like
+            NxD array of query points
+        return_std : bool, default: False
+            If True, the standard-deviation of the predictive distribution
+            at `X` is returned along with the mean
+        return_cov : bool, default: False
+            If True, the covariance of the joint predictive distribution
+            at `X` is returned along with the mean
+
+        Returns
+        -------
+        mean : (N,) array 
+            Mean of the predictive distribution at `X`
+        std : (N,) array
+            Standard deviation of the predictive distribution at `X`. Only
+            returned when `return_std` is true.
+        cov : (N,N) array
+            Covariance of the joint predictive distribution at `X`. Only
+            returned when `return_std` is true.
+        '''
+        return self.backend.predict(X, return_std, return_cov)
+        
+class BackendMixin:
+    def __init__(self, D, kernel, length_scale, sigma, alpha, fit_hyperparameters, n_restarts_optimizer):
+        self.D                    = D
+        self.kernel               = kernel
+        self.length_scale         = length_scale
+        self.sigma                    = sigma
+        self.alpha                    = alpha
+        self.fit_hyperparameters  = fit_hyperparameters
+        self.n_restarts_optimizer = n_restarts_optimizer
+        self.data                 = data_structs.ABData()
+        
+    def fit(self, data, tol, maxiter, verbose, fix_hyperparameters):
+        if isinstance(data, data_structs.ABData):
+            self.data = data
+        else:
+            self.data = data_structs.ABData()
+            self.data[data[0], data[1]] = data[2]
+        
+    def predict(self, X, return_std, return_cov):
+        pass
+class TFBackend(BackendMixin):
+    def __init__(self, D, kernel, length_scale, sigma, alpha, fit_hyperparameters, n_restarts_optimizer):
+        # Call super init
+        super(TFBackend, self).__init__(D, kernel, length_scale, sigma, alpha, fit_hyperparameters, n_restarts_optimizer)
         
         self.tf_dtype = tf.float64
     
@@ -49,7 +123,7 @@ class ProbitGPR:
             length_scale = np.ones(self.D)
         self.graph = tf.Graph()
         with self.graph.as_default():
-            self.kernel = kernels.RBF(length_scale=length_scale, dtype=self.tf_dtype, trainable=self.fit_hyperparameters)
+            self.kernel = tf_kernels.RBF(length_scale=length_scale, dtype=self.tf_dtype, trainable=self.fit_hyperparameters)
             self._build_graph()
 
         # Store numerical values of the hyperparameters for later inspection
@@ -166,27 +240,8 @@ class ProbitGPR:
         dt = (datetime.now() - t0).total_seconds()
         return counter, dt
                 
-    def fit(self, data, tol=1e-7, maxiter=5e2, verbose=True, fix_hyperparameters=False):
-        '''
-        Fit the model by MAP estimation
-
-        Parameters
-        ----------
-        data : ABOpt data structure OR (a, b, r) tuple
-            Data structure containing comparison points and ranks OR
-            tuple of lists of comparison points (a,b) and ranks (r)
-        tol : float, optional
-            Relative error in MAP estimation for termination
-        maxiter : int, optional
-            Maximum number of iterations to perform. 
-        fix_hyperparameters : bool, optional
-            If True, does not re-fit hyperparameters
-        '''
-        if isinstance(data, data_structs.ABData):
-            self.data = data
-        else:
-            self.data = data_structs.ABData()
-            self.data[data[0], data[1]] = data[2]
+    def fit(self, data, tol, maxiter, verbose, fix_hyperparameters):
+        super(TFBackend,self).fit(data, tol, maxiter, verbose, fix_hyperparameters)
         
         pairs = np.array(self.data.pairs)
         a, b = [], []
@@ -251,32 +306,8 @@ class ProbitGPR:
                                                                       self.tf['H'],
                                                                       self.kernel.hyperparameters], feed_dict=feed_dict)
             
-    def predict(self, X, return_std=False, return_cov=False):
-        '''
-        Compute the predicted mean and covariance at X
-        
-        Parameters
-        ----------
-        X : array-like
-            NxD array of query points
-        return_std : bool, default: False
-            If True, the standard-deviation of the predictive distribution
-            at `X` is returned along with the mean
-        return_cov : bool, default: False
-            If True, the covariance of the joint predictive distribution
-            at `X` is returned along with the mean
-
-        Returns
-        -------
-        mean : (N,) array 
-            Mean of the predictive distribution at `X`
-        std : (N,) array
-            Standard deviation of the predictive distribution at `X`. Only
-            returned when `return_std` is true.
-        cov : (N,N) array
-            Covariance of the joint predictive distribution at `X`. Only
-            returned when `return_std` is true.
-        '''
+    def predict(self, X, return_std, return_cov):
+        super(TFBackend,self).predict(X, return_std, return_cov)
 
         #################################################################
         # Need to figure out how to only compute the diag for return_std
@@ -332,4 +363,147 @@ class ProbitGPR:
     def _CDF(self,x):
         return (1 + tf.erf(x/np.sqrt(2)))/2
 
+class NumericBackend(BackendMixin):
+    def __init__(self, D, kernel, length_scale, sigma, alpha, fit_hyperparameters, n_restarts_optimizer):
+        super(NumericBackend, self).__init__(D, kernel, length_scale, sigma, alpha, fit_hyperparameters, n_restarts_optimizer)
+      
+        if self.length_scale is None:
+            length_scale = np.ones(self.D)
+
+        if kernel is None:
+            self.kernel = sk_kernels.RBF(length_scale=length_scale,
+                                         length_scale_bounds=(1e-5, 1e5))
+        else:
+            self.kernel = kernel
+            
+    def fit(self, data, tol, maxiter, verbose, fix_hyperparameters):
+        def calc_g(f, K_inv, Z, h, sigma):
+            b = 1/(np.sqrt(2) * sigma) * np.dot(h, norm.pdf(Z)/norm.cdf(Z))
+            g = - np.dot(K_inv, f) + b
+            return g
+
+        def calc_H(K_inv, Z, h, sigma):
+            Z_c = (norm.pdf(Z)/norm.cdf(Z)**2 + norm.pdf(Z)**2/norm.cdf(Z)*Z)
+            C = 1/(2*sigma**2) * np.dot(h * Z_c[:,0],h.T)
+            H = K_inv + C
+            return H
+
+        def log_posterior(f_est, K_inv, Z):
+            log_prior = -0.5 * (np.matmul(f_est.T, np.matmul(K_inv, f_est)))
+            log_liklihood = np.sum(np.log(norm.cdf(Z)))
+            return log_prior + log_liklihood
+
+        super(NumericBackend,self).fit(data, tol, maxiter, verbose, fix_hyperparameters)        
+
+        # Extract a/b lists from data (where a is always preferred to b)
+        #=============================
+        pairs = np.array(self.data.pairs)
+        a, b = [], []
+        for i in range(pairs.shape[0]):
+            if self.data.ranks[i] == 0:
+                a.append(pairs[i,0])
+                b.append(pairs[i,1])
+            else:
+                a.append(pairs[i,1])
+                b.append(pairs[i,0])
+
+        # Numeric fitting
+        #================
+        N, M = data.N, data.M
+        
+        self.f_est = np.zeros((N,1))
+
+        self.K = self.kernel(self.data.X)
+        if self.alpha > 0:
+            self.K += np.diag(np.ones(self.K.shape[0])) * self.alpha
+        
+        self.K_inv = np.linalg.inv(self.K)
+        h = np.zeros((N,M),dtype=int)                        #indicator matrix [NxM]
+        for i in range(N):
+            h[i,:] = [1 if pair[0] == i else -1 if pair[1] == i else 0 for pair in self.data.pairs]
+
+        if verbose: print('fitting fMAP...', end=' ', flush=True)
+        t0 = datetime.now()
+        converged, counter, prev_loss = False, 0, np.inf
+        while not converged and counter < maxiter:
+            Z = np.array([self.f_est[pair[0]] - self.f_est[pair[1]] for pair in self.data.pairs]) / (np.sqrt(2)*self.sigma)
+            self.g = calc_g(self.f_est, self.K_inv, Z, h, self.sigma)
+            self.H = calc_H(self.K_inv, Z, h, self.sigma)
+            self.f_est = self.f_est + np.linalg.solve(self.H, self.g)
+            
+            loss = log_posterior(self.f_est, self.K_inv, Z)
+            counter += 1
+            if abs((prev_loss - loss) / loss) < tol:
+                converged = True
+            prev_loss = loss
+            #if verbose: print('Iter : {} loss : {}'.format(counter, loss[0,0]))
+        dt = (datetime.now() - t0).total_seconds()
+
+        if verbose:
+            print('done. {} iterations ({:.3f}s)'.format(counter, (datetime.now()-t0).total_seconds()))            
+            #l = tf.exp(self.kernel.hyperparameters[0]).eval()
+            #print('  length scale: ['+' '.join(['{:.2e}'.format(x) for x in l])+']')
+                    
+    def predict(self, X, return_std, return_cov):
+        super().predict(X, return_std, return_cov)
+
+        K_test = self.kernel(X.reshape(-1,self.D))
+        KK_test = self.kernel(self.data.X, X.reshape(-1,self.D))
+
+        mu = np.dot(KK_test.T, np.dot(self.K_inv, self.f_est))
+
+        if not (return_std or return_cov):
+            return mu.reshape(-1)
+
+        else:
+            # This is a more numerically stable version of -inv((K+inv(C))
+            #Sigma = K_test - np.dot(KK_test.T, np.dot(np.linalg.inv(self.K+np.linalg.inv(self.C)), KK_test))
+            S = np.matmul(self.K_inv, np.linalg.solve(self.H, self.K_inv)) - self.K_inv            
+            Sigma = K_test + np.matmul(KK_test.T, np.matmul(S, KK_test))
+            #sigPost = np.sqrt(np.diag(KPost))
+
+            sigma = np.diag(Sigma)
+            ret = (mu.reshape(-1),)
+            if return_std:
+                ret += (np.diag(Sigma),)
+            if return_cov:
+                ret += (Sigma,)
+            return ret
+
+def test_numeric(N=50, M=20, D=1):
+    def test_func(x, y, sigma=0.5):
+        '''
+        Returns 1 if y is prefered to x, 0 else
+        '''
+        return (np.sum(x**2)+np.random.normal(0,sigma)) > (np.sum(y**2)+np.random.normal(0,sigma))
+        
+    np.random.seed(1)
+    bounds = np.array([[-2.,2.]] * D)
     
+    X = np.random.rand(N,D) * np.diff(bounds).T + bounds[:,0]
+    pairs = [list(np.random.choice(N,2,replace=False)) for i in range(M)]
+    length_scale = [1] * D
+
+    data = data_structs.ABData()
+
+    for pair in pairs:
+        a, b = X[pair[0]], X[pair[1]]
+        r = test_func(a,b)
+        data[a,b] = r
+
+    pGPR = ProbitGPR(D=D, backend='Numeric', fit_hyperparameters=False)
+    pGPR.fit(data)
+
+    X = np.linspace(bounds[0,0], bounds[0,1], 1000)
+    
+    mu, sigma = pGPR.predict(X, return_std=True)
+    
+    import matplotlib as mpl
+    import matplotlib.pyplot as plt
+
+    plt.plot(X,mu)
+    plt.fill_between(X, mu-sigma, mu+sigma, color='C0', alpha=0.2)
+    plt.show()
+    
+if __name__ == '__main__':
+    test_numeric()
