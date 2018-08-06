@@ -113,7 +113,7 @@ class BackendMixin:
 class TFBackend(BackendMixin):
     def __init__(self, D, kernel, length_scale, sigma, alpha, fit_hyperparameters, n_restarts_optimizer):
         # Call super init
-        super(TFBackend, self).__init__(D, kernel, length_scale, sigma, alpha, fit_hyperparameters, n_restarts_optimizer)
+        super().__init__(D, kernel, length_scale, sigma, alpha, fit_hyperparameters, n_restarts_optimizer)
         
         self.tf_dtype = tf.float64
     
@@ -241,7 +241,7 @@ class TFBackend(BackendMixin):
         return counter, dt
                 
     def fit(self, data, tol, maxiter, verbose, fix_hyperparameters):
-        super(TFBackend,self).fit(data, tol, maxiter, verbose, fix_hyperparameters)
+        super().fit(data, tol, maxiter, verbose, fix_hyperparameters)
         
         pairs = np.array(self.data.pairs)
         a, b = [], []
@@ -307,7 +307,7 @@ class TFBackend(BackendMixin):
                                                                       self.kernel.hyperparameters], feed_dict=feed_dict)
             
     def predict(self, X, return_std, return_cov):
-        super(TFBackend,self).predict(X, return_std, return_cov)
+        super().predict(X, return_std, return_cov)
 
         #################################################################
         # Need to figure out how to only compute the diag for return_std
@@ -365,7 +365,7 @@ class TFBackend(BackendMixin):
 
 class NumericBackend(BackendMixin):
     def __init__(self, D, kernel, length_scale, sigma, alpha, fit_hyperparameters, n_restarts_optimizer):
-        super(NumericBackend, self).__init__(D, kernel, length_scale, sigma, alpha, fit_hyperparameters, n_restarts_optimizer)
+        super().__init__(D, kernel, length_scale, sigma, alpha, fit_hyperparameters, n_restarts_optimizer)
       
         if self.length_scale is None:
             length_scale = np.ones(self.D)
@@ -388,12 +388,25 @@ class NumericBackend(BackendMixin):
             H = K_inv + C
             return H
 
+        def g_theta(K_inv, dK, f_MAP, H):
+            # dK is M x N x N, where M is the number of hyperparameters, and N is the number of distinct
+            # instantces. This plays well with matmul(), which uses the last 2 dimensions, but not with
+            # trace, which by default uses the first two.
+            L = -1 * np.matmul(K_inv, np.matmul(dK, K_inv))
+            grad = - 0.5 * np.trace(np.matmul(K_inv, dK), axis1=1, axis2=2)\
+                   - 0.5 * np.matmul(f_MAP.T, np.matmul(L, f_MAP))\
+                   - 0.5 * np.trace(np.linalg.solve(H, L), axis1=1, axis2=2)
+            
+            return grad
+
         def log_posterior(f_est, K_inv, Z):
             log_prior = -0.5 * (np.matmul(f_est.T, np.matmul(K_inv, f_est)))
             log_liklihood = np.sum(np.log(norm.cdf(Z)))
             return log_prior + log_liklihood
 
-        super(NumericBackend,self).fit(data, tol, maxiter, verbose, fix_hyperparameters)        
+        # Call super fit()
+        #=================
+        super().fit(data, tol, maxiter, verbose, fix_hyperparameters)        
 
         # Extract a/b lists from data (where a is always preferred to b)
         #=============================
@@ -407,17 +420,18 @@ class NumericBackend(BackendMixin):
                 a.append(pairs[i,1])
                 b.append(pairs[i,0])
 
-        # Numeric fitting
+        # Pre-processing
         #================
         N, M = data.N, data.M
         
         self.f_est = np.zeros((N,1))
 
-        self.K = self.kernel(self.data.X)
+        self.K, dK = self.kernel(self.data.X, eval_gradient=True)
+        dK = np.transpose(dK,(2,0,1))
         if self.alpha > 0:
             self.K += np.diag(np.ones(self.K.shape[0])) * self.alpha
-        
         self.K_inv = np.linalg.inv(self.K)
+        
         h = np.zeros((N,M),dtype=int)                        #indicator matrix [NxM]
         for i in range(N):
             h[i,:] = [1 if pair[0] == i else -1 if pair[1] == i else 0 for pair in self.data.pairs]
@@ -439,11 +453,16 @@ class NumericBackend(BackendMixin):
             #if verbose: print('Iter : {} loss : {}'.format(counter, loss[0,0]))
         dt = (datetime.now() - t0).total_seconds()
 
+        grad = g_theta(self.K_inv, dK, self.f_est, self.H).reshape(-1)
+
+        theta = self.kernel.theta - 0.01 * grad
+        import ipdb; ipdb.set_trace()
+        
         if verbose:
             print('done. {} iterations ({:.3f}s)'.format(counter, (datetime.now()-t0).total_seconds()))            
             #l = tf.exp(self.kernel.hyperparameters[0]).eval()
             #print('  length scale: ['+' '.join(['{:.2e}'.format(x) for x in l])+']')
-                    
+    
     def predict(self, X, return_std, return_cov):
         super().predict(X, return_std, return_cov)
 
@@ -470,6 +489,17 @@ class NumericBackend(BackendMixin):
                 ret += (Sigma,)
             return ret
 
+class CasadiBackend(BackendMixin):
+    def __init__(self, D, kernel, length_scale, sigma, alpha, fit_hyperparameters, n_restarts_optimizer):
+        super().__init__(D, kernel, length_scale, sigma, alpha, fit_hyperparameters, n_restarts_optimizer)
+            
+    def fit(self, data, tol, maxiter, verbose, fix_hyperparameters):
+        super().fit(data, tol, maxiter, verbose, fix_hyperparameters)        
+        
+                    
+    def predict(self, X, return_std, return_cov):
+        super().predict(X, return_std, return_cov)
+
 def test_numeric(N=50, M=20, D=1):
     def test_func(x, y, sigma=0.5):
         '''
@@ -491,7 +521,7 @@ def test_numeric(N=50, M=20, D=1):
         r = test_func(a,b)
         data[a,b] = r
 
-    pGPR = ProbitGPR(D=D, backend='Numeric', fit_hyperparameters=False)
+    pGPR = ProbitGPR(D=D, backend='TensorFlow', fit_hyperparameters=True)
     pGPR.fit(data)
 
     X = np.linspace(bounds[0,0], bounds[0,1], 1000)
