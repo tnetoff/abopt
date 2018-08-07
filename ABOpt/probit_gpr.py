@@ -1,12 +1,18 @@
 import numpy as np
+import sys
 import tensorflow as tf
 from datetime import datetime
 
 from ABOpt import data_structs, tf_kernels
 from ABOpt.newton_raphson import NewtonRaphsonOptimizer
 
+from operator import itemgetter
+from sklearn.utils import check_random_state
+from sklearn.base import clone
 from sklearn.gaussian_process import kernels as sk_kernels
 from scipy.stats import norm
+from scipy.optimize import fmin_l_bfgs_b
+
 
 #import os; os.environ['TF_CPP_MIN_LOG_LEVEL'] = '1'            # Filter out TF log warnings
 #import warnings; warnings.simplefilter("ignore", UserWarning)  # Filter out TF UserWarning
@@ -39,10 +45,12 @@ class ProbitGPR:
         backend : str {'TensorFlow, 'Numeric'}
             Backend
         '''
-        if backend == 'TensorFlow':
+        if backend.lower() == 'tensorflow':
             self.backend = TFBackend(D, kernel, length_scale, sigma, alpha, fit_hyperparameters, n_restarts_optimizer)
-        elif backend == 'Numeric':
+        elif backend.lower() == 'numeric':
             self.backend = NumericBackend(D, kernel, length_scale, sigma, alpha, fit_hyperparameters, n_restarts_optimizer)
+        else:
+            raise ValueError("Unknown backend: %s." % backend)
             
     def fit(self, data, tol=1e-7, maxiter=5e2, verbose=True, fix_hyperparameters=False):
         '''
@@ -366,7 +374,8 @@ class TFBackend(BackendMixin):
 class NumericBackend(BackendMixin):
     def __init__(self, D, kernel, length_scale, sigma, alpha, fit_hyperparameters, n_restarts_optimizer):
         super().__init__(D, kernel, length_scale, sigma, alpha, fit_hyperparameters, n_restarts_optimizer)
-      
+
+        self.optimizer = 'fmin_l_bfgs_b'
         if self.length_scale is None:
             length_scale = np.ones(self.D)
 
@@ -376,15 +385,17 @@ class NumericBackend(BackendMixin):
         else:
             self.kernel = kernel
             
-    def fit(self, data, tol, maxiter, verbose, fix_hyperparameters):
-        def calc_g(f, K_inv, Z, h, sigma):
-            b = 1/(np.sqrt(2) * sigma) * np.dot(h, norm.pdf(Z)/norm.cdf(Z))
+    def _fit(self, data, tol, maxiter, verbose, fix_hyperparameters):
+        # Local Functions
+        #===========================================================
+        def calc_g(f, K_inv, Z, ind_mat, sigma):
+            b = 1/(np.sqrt(2) * sigma) * np.dot(ind_mat, norm.pdf(Z)/norm.cdf(Z))
             g = - np.dot(K_inv, f) + b
             return g
 
-        def calc_H(K_inv, Z, h, sigma):
+        def calc_H(K_inv, Z, ind_mat, sigma):
             Z_c = (norm.pdf(Z)/norm.cdf(Z)**2 + norm.pdf(Z)**2/norm.cdf(Z)*Z)
-            C = 1/(2*sigma**2) * np.dot(h * Z_c[:,0],h.T)
+            C = 1/(2*sigma**2) * np.dot(ind_mat * Z_c[:,0],ind_mat.T)
             H = K_inv + C
             return H
 
@@ -404,22 +415,13 @@ class NumericBackend(BackendMixin):
             log_liklihood = np.sum(np.log(norm.cdf(Z)))
             return log_prior + log_liklihood
 
+        
         # Call super fit()
-        #=================
         super().fit(data, tol, maxiter, verbose, fix_hyperparameters)        
 
-        # Extract a/b lists from data (where a is always preferred to b)
-        #=============================
-        pairs = np.array(self.data.pairs)
-        a, b = [], []
-        for i in range(pairs.shape[0]):
-            if self.data.ranks[i] == 0:
-                a.append(pairs[i,0])
-                b.append(pairs[i,1])
-            else:
-                a.append(pairs[i,1])
-                b.append(pairs[i,0])
-
+        # Clone kernel (so as not to modify base kernel)
+        self.kernel_ = clone(self.kernel)
+        
         # Pre-processing
         #================
         N, M = data.N, data.M
@@ -431,38 +433,95 @@ class NumericBackend(BackendMixin):
         if self.alpha > 0:
             self.K += np.diag(np.ones(self.K.shape[0])) * self.alpha
         self.K_inv = np.linalg.inv(self.K)
-        
-        h = np.zeros((N,M),dtype=int)                        #indicator matrix [NxM]
+
+        self.ind_mat = np.zeros((N,M),dtype=int)                        #indicator matrix [NxM]
         for i in range(N):
-            h[i,:] = [1 if pair[0] == i else -1 if pair[1] == i else 0 for pair in self.data.pairs]
+            self.ind_mat[i,:] = [1 if pair[0] == i else -1 if pair[1] == i else 0 for pair in self.data.pairs]
 
         if verbose: print('fitting fMAP...', end=' ', flush=True)
         t0 = datetime.now()
         converged, counter, prev_loss = False, 0, np.inf
         while not converged and counter < maxiter:
             Z = np.array([self.f_est[pair[0]] - self.f_est[pair[1]] for pair in self.data.pairs]) / (np.sqrt(2)*self.sigma)
-            self.g = calc_g(self.f_est, self.K_inv, Z, h, self.sigma)
-            self.H = calc_H(self.K_inv, Z, h, self.sigma)
+            self.g = calc_g(self.f_est, self.K_inv, Z, self.ind_mat, self.sigma)
+            self.H = calc_H(self.K_inv, Z, self.ind_mat, self.sigma)
             self.f_est = self.f_est + np.linalg.solve(self.H, self.g)
             
-            loss = log_posterior(self.f_est, self.K_inv, Z)
+            loss = -1 * log_posterior(self.f_est, self.K_inv, Z)
             counter += 1
             if abs((prev_loss - loss) / loss) < tol:
                 converged = True
             prev_loss = loss
-            #if verbose: print('Iter : {} loss : {}'.format(counter, loss[0,0]))
+            if verbose: print('Iter : {} loss : {}'.format(counter, loss[0,0]))
         dt = (datetime.now() - t0).total_seconds()
 
         grad = g_theta(self.K_inv, dK, self.f_est, self.H).reshape(-1)
-
         theta = self.kernel.theta - 0.01 * grad
-        import ipdb; ipdb.set_trace()
         
         if verbose:
             print('done. {} iterations ({:.3f}s)'.format(counter, (datetime.now()-t0).total_seconds()))            
             #l = tf.exp(self.kernel.hyperparameters[0]).eval()
             #print('  length scale: ['+' '.join(['{:.2e}'.format(x) for x in l])+']')
-    
+
+    def fit(self, data, tol, maxiter, verbose, fix_hyperparameters):
+        # Call super fit()
+        super().fit(data, tol, maxiter, verbose, fix_hyperparameters)        
+
+        # Clone kernel (so as not to modify base kernel)
+        self.kernel_ = clone(self.kernel)
+
+        # SKLearn stuff
+        self._rng = check_random_state(None)
+        
+        # Pre-processing
+        #================
+        N, M = data.N, data.M
+
+        self.ind_mat = np.zeros((N,M),dtype=int)                        #indicator matrix [NxM]
+        for i in range(N):
+            self.ind_mat[i,:] = [1 if pair[0] == i else -1 if pair[1] == i else 0 for pair in self.data.pairs]
+
+        if verbose: print('fitting fMAP...', end=' ', flush=True)
+        t0 = datetime.now()
+
+        def obj_func(theta, eval_gradient=True):
+            if eval_gradient:
+                log_post, grad = self.opt_func(theta, eval_gradient=True)
+                return log_post, grad
+            else:
+                log_post
+
+        self.f_est = np.zeros((N,1))
+        optima = [(self._constrained_optimization(obj_func,
+                                                  self.kernel_.theta,
+                                                  self.kernel_.bounds))]
+        self.n_restarts_optimizer=25
+        if self.n_restarts_optimizer > 0:
+            if not np.isfinite(self.kernel_.bounds).all():
+                raise ValueError(
+                    "Multiple optimizer restarts (n_restarts_optimizer>0) "
+                    "requires that all bounds are finite.")
+            bounds = self.kernel_.bounds
+            for iteration in range(self.n_restarts_optimizer):
+                self.f_est = np.zeros((N,1))
+                theta_initial = self._rng.uniform(bounds[:, 0], bounds[:, 1])
+                optima.append(self._constrained_optimization(obj_func, theta_initial,
+                                                             bounds))
+  
+            
+        dt = (datetime.now() - t0).total_seconds()
+        
+        if verbose:
+            print('done. ({:.3f}s)'.format((datetime.now()-t0).total_seconds()))            
+            #l = tf.exp(self.kernel.hyperparameters[0]).eval()
+            #print('  length scale: ['+' '.join(['{:.2e}'.format(x) for x in l])+']')
+
+        optima = np.array(optima)
+        optima.reshape(-1,3)
+        opt_ind = np.argmin(optima[:,1])
+        
+        print('Theta: {} log_post: {}'.format(np.exp(optima[opt_ind,0]), optima[opt_ind,1]))
+        
     def predict(self, X, return_std, return_cov):
         super().predict(X, return_std, return_cov)
 
@@ -489,6 +548,105 @@ class NumericBackend(BackendMixin):
                 ret += (Sigma,)
             return ret
 
+    def opt_func(self, theta=None, eval_gradient=False, maxiter=100, tol=1e-5):
+        '''
+        Passed to optimizer for optimizing theta
+
+        Returns log posterior liklihood and theta gradient
+        '''
+        def calc_g(f, K_inv, Z, ind_mat, sigma):
+            b = 1/(np.sqrt(2) * sigma) * np.dot(ind_mat, norm.pdf(Z)/norm.cdf(Z))
+            g = - np.dot(K_inv, f) + b
+            return g
+
+        def calc_H(K_inv, Z, ind_mat, sigma):
+            Z_c = (norm.pdf(Z)/norm.cdf(Z)**2 + norm.pdf(Z)**2/norm.cdf(Z)*Z)
+            C = 1/(2*sigma**2) * np.dot(ind_mat * Z_c[:,0],ind_mat.T)
+            H = K_inv + C
+            return H
+
+        def g_theta(K_inv, dK, f_MAP, H):
+            # dK is M x N x N, where M is the number of hyperparameters, and N is the number of distinct
+            # instantces. This plays well with matmul(), which uses the last 2 dimensions, but not with
+            # trace, which by default uses the first two.
+            L = -1 * np.matmul(K_inv, np.matmul(dK, K_inv))
+            grad = - 0.5 * np.trace(np.matmul(K_inv, dK), axis1=1, axis2=2)\
+                   - 0.5 * np.matmul(f_MAP.T, np.matmul(L, f_MAP))\
+                   - 0.5 * np.trace(np.linalg.solve(H, L), axis1=1, axis2=2)
+            
+            return grad
+
+        def log_posterior(f_est, K_inv, Z):
+            log_prior = -0.5 * (np.matmul(f_est.T, np.matmul(K_inv, f_est)))
+            log_liklihood = np.sum(np.log(norm.cdf(Z)))
+            return log_prior + log_liklihood
+        
+        def log_evidence(f_MAP, K, K_inv, Z):
+            log_liklihood = np.sum(np.log(norm.cdf(Z)))
+            log_prior = -0.5 * np.linalg.slogdet(2*np.pi*K)[1]
+            log_prior+= -0.5 * np.matmul(f_MAP.T, np.matmul(K_inv, f_MAP))
+
+            log_evi = log_liklihood + log_prior - 0.5 * np.linalg.slogdet(H)[1]
+            return log_evi
+            
+        if theta is None:
+            if eval_gradient:
+                raise ValueError(
+                    "Gradient can only be evaluated for theta!=None")
+
+            return self.log_marginal_likelihood_value_
+
+        # Clone kernel locally
+        kernel = self.kernel_.clone_with_theta(theta)
+
+        # Compute K, dK, K_inv
+        if eval_gradient:
+            K, dK = kernel(self.data.X, eval_gradient=True)
+            dK = np.transpose(dK,(2,0,1))
+        else:
+            K = kernel(self.data.X)
+        K[np.diag_indices_from(K)] += self.alpha
+        K_inv = np.linalg.inv(K)
+
+        #print('  {}'.format(theta))
+        # Fit f_MAP first
+        converged, counter, prev_loss = False, 0, np.inf
+        while not converged and counter < maxiter:
+            Z = np.array([self.f_est[pair[0]] - self.f_est[pair[1]] for pair in self.data.pairs]) / (np.sqrt(2)*self.sigma)
+            g = calc_g(self.f_est, K_inv, Z, self.ind_mat, self.sigma)
+            H = calc_H(K_inv, Z, self.ind_mat, self.sigma)
+            self.f_est = self.f_est + np.linalg.solve(H, g)
+
+            loss = -1 * log_posterior(self.f_est, K_inv, Z)
+            counter += 1
+            #print('    {}: {}'.format(counter, loss))
+            if abs((prev_loss - loss) / loss) < tol:
+                converged = True
+            prev_loss = loss
+
+        # Compute gradient on theta
+        log_post = log_posterior(self.f_est, K_inv, Z)
+        log_evi = log_evidence(self.f_est, K, K_inv, Z)
+        grad = g_theta(K_inv, dK, self.f_est, H).reshape(-1)
+
+        return log_post, grad
+
+    def _constrained_optimization(self, obj_func, initial_theta, bounds):
+        if self.optimizer == "fmin_l_bfgs_b":
+            theta_opt, func_min, convergence_dict = \
+                fmin_l_bfgs_b(obj_func, initial_theta, bounds=bounds)
+            if convergence_dict["warnflag"] != 0:
+                warnings.warn("fmin_l_bfgs_b terminated abnormally with the "
+                              " state: %s" % convergence_dict)
+        elif callable(self.optimizer):
+            theta_opt, func_min = \
+                self.optimizer(obj_func, initial_theta, bounds=bounds)
+        else:
+            raise ValueError("Unknown optimizer %s." % self.optimizer)
+
+        return theta_opt, func_min, self.f_est
+
+    
 class CasadiBackend(BackendMixin):
     def __init__(self, D, kernel, length_scale, sigma, alpha, fit_hyperparameters, n_restarts_optimizer):
         super().__init__(D, kernel, length_scale, sigma, alpha, fit_hyperparameters, n_restarts_optimizer)
@@ -500,12 +658,13 @@ class CasadiBackend(BackendMixin):
     def predict(self, X, return_std, return_cov):
         super().predict(X, return_std, return_cov)
 
-def test_numeric(N=50, M=20, D=1):
+def test_backend(backend = 'Numeric', N=50, M=20, D=1):
     def test_func(x, y, sigma=0.5):
         '''
         Returns 1 if y is prefered to x, 0 else
         '''
-        return (np.sum(x**2)+np.random.normal(0,sigma)) > (np.sum(y**2)+np.random.normal(0,sigma))
+        scale = 0.1
+        return (np.sum((x/scale)**2)+np.random.normal(0,sigma)) > (np.sum((y/scale)**2)+np.random.normal(0,sigma))
         
     np.random.seed(1)
     bounds = np.array([[-2.,2.]] * D)
@@ -521,9 +680,11 @@ def test_numeric(N=50, M=20, D=1):
         r = test_func(a,b)
         data[a,b] = r
 
-    pGPR = ProbitGPR(D=D, backend='TensorFlow', fit_hyperparameters=True)
+    pGPR = ProbitGPR(D=D, backend=backend, fit_hyperparameters=True)
     pGPR.fit(data)
 
+    return
+    
     X = np.linspace(bounds[0,0], bounds[0,1], 1000)
     
     mu, sigma = pGPR.predict(X, return_std=True)
@@ -536,4 +697,6 @@ def test_numeric(N=50, M=20, D=1):
     plt.show()
     
 if __name__ == '__main__':
-    test_numeric()
+    backend = 'Numeric'
+    if len(sys.argv) > 1: backend = sys.argv[1]
+    test_backend(backend = backend)
