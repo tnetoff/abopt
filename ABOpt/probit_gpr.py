@@ -484,30 +484,53 @@ class NumericBackend(BackendMixin):
         if verbose: print('fitting fMAP...', end=' ', flush=True)
         t0 = datetime.now()
 
-        def obj_func(theta, eval_gradient=True):
-            if eval_gradient:
-                log_post, grad = self.opt_func(theta, eval_gradient=True)
-                return log_post, grad
-            else:
-                log_post
-
+        # Initialize f_est
         self.f_est = np.zeros((N,1))
-        optima = [(self._constrained_optimization(obj_func,
-                                                  self.kernel_.theta,
-                                                  self.kernel_.bounds))]
-        self.n_restarts_optimizer=25
-        if self.n_restarts_optimizer > 0:
-            if not np.isfinite(self.kernel_.bounds).all():
-                raise ValueError(
-                    "Multiple optimizer restarts (n_restarts_optimizer>0) "
-                    "requires that all bounds are finite.")
-            bounds = self.kernel_.bounds
-            for iteration in range(self.n_restarts_optimizer):
-                self.f_est = np.zeros((N,1))
-                theta_initial = self._rng.uniform(bounds[:, 0], bounds[:, 1])
-                optima.append(self._constrained_optimization(obj_func, theta_initial,
-                                                             bounds))
-  
+
+        # Fit f_est, and potentially hyperparameters
+        if not self.fit_hyperparameters:
+            # Just run the opt_func once
+            self.opt_func()
+
+            # Nothing else to do here. f_est, K_inv, and H are all saved to self in opt_func()
+            
+        else:
+            # Define objectife function for constrained optimization
+            def obj_func(theta, eval_gradient=True):
+                if eval_gradient:
+                    log_post, grad = self.opt_func(theta, eval_gradient=True)
+                    return log_post, grad
+                else:
+                    log_post
+
+
+            # Solve first optimization problem
+            optima = [(self._constrained_optimization(obj_func,
+                                                      self.kernel_.theta,
+                                                      self.kernel_.bounds))]
+
+            # Re-run optimizer for n_restarts
+            if self.n_restarts_optimizer > 0:
+                if not np.isfinite(self.kernel_.bounds).all():
+                    raise ValueError(
+                        "Multiple optimizer restarts (n_restarts_optimizer>0) "
+                        "requires that all bounds are finite.")
+                bounds = self.kernel_.bounds
+                for iteration in range(self.n_restarts_optimizer):
+                    self.f_est = np.zeros((N,1))
+                    theta_initial = self._rng.uniform(bounds[:, 0], bounds[:, 1])
+                    optima.append(self._constrained_optimization(obj_func, theta_initial,
+                                                                 bounds))
+
+            # Extract optimal solution
+            optima = np.array(optima)
+            opt_ind = np.argmin(optima[:,1])
+
+            theta = optima[opt_ind,0]
+            self.kernel_ = self.kernel_.clone_with_theta(theta)
+            self.f_est, self.K_inv, self.H = optima[opt_ind,[2,3,4]]
+
+            print('Theta: {} log_post: {}'.format(np.exp(optima[opt_ind,0]), optima[opt_ind,1]))
             
         dt = (datetime.now() - t0).total_seconds()
         
@@ -515,16 +538,7 @@ class NumericBackend(BackendMixin):
             print('done. ({:.3f}s)'.format((datetime.now()-t0).total_seconds()))            
             #l = tf.exp(self.kernel.hyperparameters[0]).eval()
             #print('  length scale: ['+' '.join(['{:.2e}'.format(x) for x in l])+']')
-
-        optima = np.array(optima)
-        opt_ind = np.argmin(optima[:,1])
-        
-        print('Theta: {} log_post: {}'.format(np.exp(optima[opt_ind,0]), optima[opt_ind,1]))
-
-        theta = optima[opt_ind,0]
-        self.kernel_ = self.kernel_.clone_with_theta(theta)
-        self.f_est, self.K_inv, self.H = optima[opt_ind,[2,3,4]]
-        
+      
     def predict(self, X, return_std, return_cov):
         super().predict(X, return_std, return_cov)
 
@@ -598,11 +612,14 @@ class NumericBackend(BackendMixin):
                 raise ValueError(
                     "Gradient can only be evaluated for theta!=None")
 
-            return self.log_marginal_likelihood_value_
+            #return self.log_marginal_likelihood_value_
 
         # Clone kernel locally
-        kernel = self.kernel_.clone_with_theta(theta)
-
+        if theta is not None:
+            kernel = self.kernel_.clone_with_theta(theta)
+        else:
+            kernel = clone(self.kernel_)
+            
         # Compute K, dK, K_inv
         if eval_gradient:
             K, dK = kernel(self.data.X, eval_gradient=True)
@@ -628,12 +645,16 @@ class NumericBackend(BackendMixin):
                 converged = True
             prev_loss = loss
 
-        # Compute gradient on theta
         log_post = log_posterior(self.f_est, self.K_inv, Z)
         log_evi = log_evidence(self.f_est, K, self.K_inv, Z, self.H)
-        grad = g_theta(self.K_inv, dK, self.f_est, self.H).reshape(-1)
 
-        return log_post, grad
+        if eval_gradient:
+            # Compute gradient on theta
+            grad = g_theta(self.K_inv, dK, self.f_est, self.H).reshape(-1)
+
+            return log_post, grad
+
+        return log_post
 
     def _constrained_optimization(self, obj_func, initial_theta, bounds):
         if self.optimizer == "fmin_l_bfgs_b":
@@ -649,18 +670,6 @@ class NumericBackend(BackendMixin):
             raise ValueError("Unknown optimizer %s." % self.optimizer)
 
         return theta_opt, func_min, self.f_est, self.K_inv, self.H
-
-    
-class CasadiBackend(BackendMixin):
-    def __init__(self, D, kernel, length_scale, sigma, alpha, fit_hyperparameters, n_restarts_optimizer):
-        super().__init__(D, kernel, length_scale, sigma, alpha, fit_hyperparameters, n_restarts_optimizer)
-            
-    def fit(self, data, tol, maxiter, verbose, fix_hyperparameters):
-        super().fit(data, tol, maxiter, verbose, fix_hyperparameters)        
-        
-                    
-    def predict(self, X, return_std, return_cov):
-        super().predict(X, return_std, return_cov)
 
 def test_backend(backend = 'Numeric', N=50, M=20, D=1):
     def test_func(x, y, sigma=0.5):
