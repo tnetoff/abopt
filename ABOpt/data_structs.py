@@ -59,7 +59,7 @@ class ABData:
         copy.ranks = self.ranks[:]
 
         return copy
-        
+
     @property
     def N(self):
         return len(self.X)
@@ -71,8 +71,20 @@ class ABData:
     @property
     def D(self):
         return len(self.X[0])
-    
 
+    @property
+    def ranked_pairs(self):
+        ranked_pairs = np.zeros_like(self.pairs)
+        ranked_pairs = []
+        
+        for i in range(self.M):
+            if self.ranks[i] == 0:
+                ranked_pairs.append(self.pairs[i])
+            else:
+                ranked_pairs.append(self.pairs[i][::-1])
+
+        return ranked_pairs
+                
 def test():
     a = [0.5,1,2,3,4,5]
     b = [1,2,3,4,5,6]
