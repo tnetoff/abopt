@@ -436,13 +436,13 @@ class NumericBackend(BackendMixin):
 
         self.ind_mat = np.zeros((N,M),dtype=int)                        #indicator matrix [NxM]
         for i in range(N):
-            self.ind_mat[i,:] = [1 if pair[0] == i else -1 if pair[1] == i else 0 for pair in self.data.pairs]
-
+            self.ind_mat[i,:] = [1 if pair[0] == i else -1 if pair[1] == i else 0 for pair in self.data.ranked_pairs]
+                
         if verbose: print('fitting fMAP...', end=' ', flush=True)
         t0 = datetime.now()
         converged, counter, prev_loss = False, 0, np.inf
         while not converged and counter < maxiter:
-            Z = np.array([self.f_est[pair[0]] - self.f_est[pair[1]] for pair in self.data.pairs]) / (np.sqrt(2)*self.sigma)
+            Z = np.array([self.f_est[pair[0]] - self.f_est[pair[1]] for pair in self.data.ranked_pairs]) / (np.sqrt(2)*self.sigma)
             self.g = calc_g(self.f_est, self.K_inv, Z, self.ind_mat, self.sigma)
             self.H = calc_H(self.K_inv, Z, self.ind_mat, self.sigma)
             self.f_est = self.f_est + np.linalg.solve(self.H, self.g)
@@ -479,7 +479,7 @@ class NumericBackend(BackendMixin):
 
         self.ind_mat = np.zeros((N,M),dtype=int)                        #indicator matrix [NxM]
         for i in range(N):
-            self.ind_mat[i,:] = [1 if pair[0] == i else -1 if pair[1] == i else 0 for pair in self.data.pairs]
+            self.ind_mat[i,:] = [1 if pair[0] == i else -1 if pair[1] == i else 0 for pair in self.data.ranked_pairs]
 
         if verbose: print('fitting fMAP...', end=' ', flush=True)
         t0 = datetime.now()
@@ -612,7 +612,7 @@ class NumericBackend(BackendMixin):
         # Fit f_MAP first
         converged, counter, prev_loss = False, 0, np.inf
         while not converged and counter < maxiter:
-            Z = np.array([self.f_est[pair[0]] - self.f_est[pair[1]] for pair in self.data.pairs]) / (np.sqrt(2)*self.sigma)
+            Z = np.array([self.f_est[pair[0]] - self.f_est[pair[1]] for pair in self.data.ranked_pairs]) / (np.sqrt(2)*self.sigma)
             g = calc_g(self.f_est, K_inv, Z, self.ind_mat, self.sigma)
             H = calc_H(K_inv, Z, self.ind_mat, self.sigma)
             self.f_est = self.f_est + np.linalg.solve(H, g)
