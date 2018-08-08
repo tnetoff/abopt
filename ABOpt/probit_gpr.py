@@ -517,16 +517,20 @@ class NumericBackend(BackendMixin):
             #print('  length scale: ['+' '.join(['{:.2e}'.format(x) for x in l])+']')
 
         optima = np.array(optima)
-        optima.reshape(-1,3)
         opt_ind = np.argmin(optima[:,1])
         
         print('Theta: {} log_post: {}'.format(np.exp(optima[opt_ind,0]), optima[opt_ind,1]))
+
+        theta = optima[opt_ind,0]
+        self.kernel_ = self.kernel_.clone_with_theta(theta)
+        self.f_est, self.K_inv, self.H = optima[opt_ind,[2,3,4]]
         
     def predict(self, X, return_std, return_cov):
         super().predict(X, return_std, return_cov)
 
-        K_test = self.kernel(X.reshape(-1,self.D))
-        KK_test = self.kernel(self.data.X, X.reshape(-1,self.D))
+        # Use fitted kernel_
+        K_test = self.kernel_(X.reshape(-1,self.D))
+        KK_test = self.kernel_(self.data.X, X.reshape(-1,self.D))
 
         mu = np.dot(KK_test.T, np.dot(self.K_inv, self.f_est))
 
@@ -581,7 +585,7 @@ class NumericBackend(BackendMixin):
             log_liklihood = np.sum(np.log(norm.cdf(Z)))
             return log_prior + log_liklihood
         
-        def log_evidence(f_MAP, K, K_inv, Z):
+        def log_evidence(f_MAP, K, K_inv, Z, H):
             log_liklihood = np.sum(np.log(norm.cdf(Z)))
             log_prior = -0.5 * np.linalg.slogdet(2*np.pi*K)[1]
             log_prior+= -0.5 * np.matmul(f_MAP.T, np.matmul(K_inv, f_MAP))
@@ -606,18 +610,18 @@ class NumericBackend(BackendMixin):
         else:
             K = kernel(self.data.X)
         K[np.diag_indices_from(K)] += self.alpha
-        K_inv = np.linalg.inv(K)
+        self.K_inv = np.linalg.inv(K)
 
         #print('  {}'.format(theta))
         # Fit f_MAP first
         converged, counter, prev_loss = False, 0, np.inf
         while not converged and counter < maxiter:
             Z = np.array([self.f_est[pair[0]] - self.f_est[pair[1]] for pair in self.data.ranked_pairs]) / (np.sqrt(2)*self.sigma)
-            g = calc_g(self.f_est, K_inv, Z, self.ind_mat, self.sigma)
-            H = calc_H(K_inv, Z, self.ind_mat, self.sigma)
-            self.f_est = self.f_est + np.linalg.solve(H, g)
+            g = calc_g(self.f_est, self.K_inv, Z, self.ind_mat, self.sigma)
+            self.H = calc_H(self.K_inv, Z, self.ind_mat, self.sigma)
+            self.f_est = self.f_est + np.linalg.solve(self.H, g)
 
-            loss = -1 * log_posterior(self.f_est, K_inv, Z)
+            loss = -1 * log_posterior(self.f_est, self.K_inv, Z)
             counter += 1
             #print('    {}: {}'.format(counter, loss))
             if abs((prev_loss - loss) / loss) < tol:
@@ -625,9 +629,9 @@ class NumericBackend(BackendMixin):
             prev_loss = loss
 
         # Compute gradient on theta
-        log_post = log_posterior(self.f_est, K_inv, Z)
-        log_evi = log_evidence(self.f_est, K, K_inv, Z)
-        grad = g_theta(K_inv, dK, self.f_est, H).reshape(-1)
+        log_post = log_posterior(self.f_est, self.K_inv, Z)
+        log_evi = log_evidence(self.f_est, K, self.K_inv, Z, self.H)
+        grad = g_theta(self.K_inv, dK, self.f_est, self.H).reshape(-1)
 
         return log_post, grad
 
@@ -644,7 +648,7 @@ class NumericBackend(BackendMixin):
         else:
             raise ValueError("Unknown optimizer %s." % self.optimizer)
 
-        return theta_opt, func_min, self.f_est
+        return theta_opt, func_min, self.f_est, self.K_inv, self.H
 
     
 class CasadiBackend(BackendMixin):
