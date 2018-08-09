@@ -213,8 +213,25 @@ class ProbitGPR:
         '''
         Passed to optimizer for optimizing theta
 
-        Returns log posterior liklihood and theta gradient
+        This function performs two functions:
+            1) Solves for fMAP given theta
+            2) Returns the gradient of the log_evidence w.r.t. theta
+
+        Parameters
+        ----------
+        theta : array_like
+        eval_gradient : bool
+            If True, returns the gradient of the log evidence w.r.t. theta
+        maxiter : int
+            Maximum iterations for f_MAP optimization
+        tol : float
+            Tolerance for f_MAP optimization
+
+        Returns
+        -------
+        log_evidence, g_theta
         '''
+         
         def calc_g(f, K_inv, Z, ind_mat, sigma):
             b = 1/(np.sqrt(2) * sigma) * np.dot(ind_mat, norm.pdf(Z)/norm.cdf(Z))
             g = - np.dot(K_inv, f) + b
