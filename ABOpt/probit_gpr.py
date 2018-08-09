@@ -4,7 +4,7 @@ import tensorflow as tf
 from datetime import datetime
 
 from ABOpt import data_structs, tf_kernels
-from ABOpt.newton_raphson import NewtonRaphsonOptimizer
+from ABOpt.tf_newton_raphson import NewtonRaphsonOptimizer
 
 from operator import itemgetter
 from sklearn.utils import check_random_state
@@ -553,7 +553,7 @@ class NumericBackend(BackendMixin):
 
         else:
             # This is a more numerically stable version of -inv((K+inv(C))
-            #Sigma = K_test - np.dot(KK_test.T, np.dot(np.linalg.inv(self.K+np.linalg.inv(self.C)), KK_test))
+            # Sigma = K_test - np.dot(KK_test.T, np.dot(np.linalg.inv(self.K+np.linalg.inv(self.C)), KK_test))
             S = np.matmul(self.K_inv, np.linalg.solve(self.H, self.K_inv)) - self.K_inv            
             Sigma = K_test + np.matmul(KK_test.T, np.matmul(S, KK_test))
             #sigPost = np.sqrt(np.diag(KPost))
