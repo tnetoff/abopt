@@ -63,6 +63,7 @@ class ABData:
         copy.X     = self.X[:]
         copy.pairs = self.pairs[:]
         copy.ranks = self.ranks[:]
+        copy.ranked_pairs = self.ranked_pairs[:]
 
         return copy
 
