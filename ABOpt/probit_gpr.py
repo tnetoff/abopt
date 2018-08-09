@@ -100,16 +100,16 @@ class ProbitGPR:
 
         # Fitting
         #===========================================================================
-        # Initialize f_est
-        self.f_est = np.zeros((N,1))
+        # Initialize f_MAP
+        self.f_MAP = np.zeros((N,1))
 
-        # Fitting f_est ONLY
+        # Fitting f_MAP ONLY
         if not self.fit_hyperparameters:
             # Just run the opt_func once
             self._opt_func()
-            # Nothing else to do here. f_est, K_inv, and H are all saved to self in opt_func()
+            # Nothing else to do here. f_MAP, K_inv, and H are all saved to self in opt_func()
 
-        # Fitting f_est and hyperparameters
+        # Fitting f_MAP and hyperparameters
         else:
             # Define objective function for constrained optimization
             def obj_func(theta, eval_gradient=True):
@@ -133,7 +133,7 @@ class ProbitGPR:
                         "requires that all bounds are finite.")
                 bounds = self.kernel_.bounds
                 for iteration in range(self.n_restarts_optimizer):
-                    self.f_est = np.zeros((N,1))
+                    self.f_MAP = np.zeros((N,1))
                     theta_initial = self._rng.uniform(bounds[:, 0], bounds[:, 1])
                     optima.append(self._constrained_optimization(obj_func, theta_initial,
                                                                  bounds))
@@ -141,7 +141,7 @@ class ProbitGPR:
             # Extract optimal solution
             optima = np.array(optima)
             opt_ind = np.argmin(optima[:,0])
-            theta, self.f_est, self.K_inv, self.H = optima[opt_ind,[1, 2,3,4]]
+            theta, self.f_MAP, self.K_inv, self.H = optima[opt_ind,[1, 2,3,4]]
 
             # Set internal kernel's hyperparameters
             self.kernel_ = self.kernel_.clone_with_theta(theta)
@@ -182,10 +182,11 @@ class ProbitGPR:
             returned when `return_std` is true.
         '''
         # Use fitted kernel_
-        K_test = self.kernel_(X.reshape(-1,self.D))
-        KK_test = self.kernel_(self.data.X, X.reshape(-1,self.D))
+        X = np.array(X).reshape(-1,self.D)
+        K_test = self.kernel_(X)
+        KK_test = self.kernel_(self.data.X, X)
 
-        mu = np.dot(KK_test.T, np.dot(self.K_inv, self.f_est))
+        mu = np.dot(KK_test.T, np.dot(self.K_inv, self.f_MAP))
 
         if not (return_std or return_cov):
             return mu.reshape(-1)
@@ -236,8 +237,8 @@ class ProbitGPR:
 
             return grad
 
-        def log_posterior(f_est, K_inv, Z):
-            log_prior = -0.5 * (np.matmul(f_est.T, np.matmul(K_inv, f_est)))
+        def log_posterior(f_MAP, K_inv, Z):
+            log_prior = -0.5 * (np.matmul(f_MAP.T, np.matmul(K_inv, f_MAP)))
             log_liklihood = np.sum(np.log(norm.cdf(Z)))
             return log_prior + log_liklihood
         
@@ -275,24 +276,24 @@ class ProbitGPR:
         # Fit f_MAP first
         converged, counter, prev_loss = False, 0, np.inf
         while not converged and counter < maxiter:
-            Z = np.array([self.f_est[pair[0]] - self.f_est[pair[1]] for pair in self.data.ranked_pairs]) / (np.sqrt(2)*self.sigma)
-            g = calc_g(self.f_est, self.K_inv, Z, self.ind_mat, self.sigma)
+            Z = np.array([self.f_MAP[pair[0]] - self.f_MAP[pair[1]] for pair in self.data.ranked_pairs]) / (np.sqrt(2)*self.sigma)
+            g = calc_g(self.f_MAP, self.K_inv, Z, self.ind_mat, self.sigma)
             self.H = calc_H(self.K_inv, Z, self.ind_mat, self.sigma)
-            self.f_est = self.f_est + np.linalg.solve(self.H, g)
+            self.f_MAP = self.f_MAP + np.linalg.solve(self.H, g)
 
-            loss = -1 * log_posterior(self.f_est, self.K_inv, Z)
+            loss = -1 * log_posterior(self.f_MAP, self.K_inv, Z)
             counter += 1
             #print('    {}: {}'.format(counter, loss))
             if abs((prev_loss - loss) / loss) < tol:
                 converged = True
             prev_loss = loss
 
-        log_post = log_posterior(self.f_est, self.K_inv, Z)
-        log_evi = log_evidence(self.f_est, K, self.K_inv, Z, self.H)
+        log_post = log_posterior(self.f_MAP, self.K_inv, Z)
+        log_evi = log_evidence(self.f_MAP, K, self.K_inv, Z, self.H)
 
         if eval_gradient:
             # Compute gradient on theta
-            grad = g_theta(self.K_inv, dK, self.f_est, self.H).reshape(-1)
+            grad = g_theta(self.K_inv, dK, self.f_MAP, self.H).reshape(-1)
 
             return log_post, grad
 
@@ -311,5 +312,4 @@ class ProbitGPR:
         else:
             raise ValueError("Unknown optimizer %s." % self.optimizer)
 
-        return func_min, theta_opt, self.f_est, self.K_inv, self.H
-
+        return func_min, theta_opt, self.f_MAP, self.K_inv, self.H
