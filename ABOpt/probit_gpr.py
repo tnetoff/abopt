@@ -107,6 +107,7 @@ class ProbitGPR:
         if not self.fit_hyperparameters:
             # Just run the opt_func once
             self._opt_func()
+            theta = self.kernel_.theta
             # Nothing else to do here. f_MAP, K_inv, and H are all saved to self in opt_func()
 
         # Fitting f_MAP and hyperparameters
