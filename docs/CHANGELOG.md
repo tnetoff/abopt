@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2018-08-09
+### Added
+* Changed ProbitGPR to use numerical solution, drastic speed boost
+  * Now uses SKLearn's kernels
+### Changed
+* TensorFlow implementation of ProbitGPR moved to separate file `tf_probit_gpr.py`
+  * Didn't want to delete the TF implementation, it may prove useful later
+  * Moved `kernels.py` -> `tf_kernels.py`
+  * Moved `newton_raphson.py` -> `tf_newton_raphson.py`
+
 ## [0.5.0] - 2018-07-30
 ### Added
 * Added GP-UCB criteria for selection of next points

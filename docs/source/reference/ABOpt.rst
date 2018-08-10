@@ -17,32 +17,16 @@ ABOpt\.data\_structs module
     :undoc-members:
     :show-inheritance:
 
-ABOpt\.kernels module
----------------------
-
-.. automodule:: ABOpt.kernels
-    :members:
-    :undoc-members:
-    :show-inheritance:
-
-ABOpt\.model module
--------------------
+ABOpt\.ab_optimizer module
+-------------------------------
 
 .. automodule:: ABOpt.ab_optimizer
     :members:
     :undoc-members:
     :show-inheritance:
 
-ABOpt\.newton\_raphson module
------------------------------
-
-.. automodule:: ABOpt.newton_raphson
-    :members:
-    :undoc-members:
-    :show-inheritance:
-
 ABOpt\.probit\_gpr module
--------------------------
+--------------------------------
 
 .. automodule:: ABOpt.probit_gpr
     :members:
