@@ -1,8 +1,7 @@
 import numpy as np
-import tensorflow as tf
 from datetime import datetime
 
-from ABOpt import data_structs, kernels
+from ABOpt import data_structs
 from ABOpt.probit_gpr import ProbitGPR
 
 class ABOptimizer:
@@ -26,7 +25,6 @@ class ABOptimizer:
     >>> import ABOpt
     >>> Opt=ABOpt.ABOptimizer(bounds=[[20, 100], [100,500]], length_scale=[2,20], var_names=['Frequency (Hz)','Pulse Width (muSec)'], fit_hyperparameters=True)
     '''
-    
     def __init__(self, bounds, var_names=None, length_scale=None, fit_hyperparameters=True):
         self.data   = data_structs.ABData()
         self.bounds = np.array(bounds).reshape(-1,2)   # Bounds is assumed to be Dx2
@@ -239,7 +237,7 @@ class ABOptimizer:
 
             # TODO
             # May be able to achieve speed boost by providing previous fMAP
-            
+
             # Re-fit the pGPR with fixed hyperparameters
             self.pGPR.fit(test_data, fix_hyperparameters=True, verbose=False)
 
@@ -435,7 +433,7 @@ class ABOptimizer:
         tf.summary.FileWriter(logdir, graph=self.graph)
 
     
-def test(N=50, M=20, D=2):
+def test(N=50, M=20, D=1):
     def test_func(x, y, sigma=0.5):
         '''
         Returns 1 if y is prefered to x, 0 else
@@ -477,6 +475,6 @@ def test(N=50, M=20, D=2):
     print(X_next)
   
     ABOpt.plot(X_next=X_next[0])
-        
+
 if __name__ == '__main__':
     test()

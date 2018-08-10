@@ -13,13 +13,13 @@ class ABData:
         self.X = [] # List of unique instances
         self.pairs = [] # List of pairs
         self.ranks = [] # List of ranks
+        self.ranked_pairs = [] # List of pairs, where first element is preferred
         
     def __setitem__(self, key, value):
         r = np.array(value, copy=True).reshape(-1)
 
         # Have to cast a and b as np.arrays to reshape, and then as lists of lists to put in X
         a, b = [np.array(k, copy=True).reshape(len(r),-1).tolist() for k in key]
-        
 
         for i in range(len(r)):
             if a[i] not in self.X:
@@ -29,6 +29,12 @@ class ABData:
 
             self.pairs.append([self.X.index(a[i]), self.X.index(b[i])])
             self.ranks.append(r[i])
+
+            if r[i] == 0:
+                self.ranked_pairs.append([self.X.index(a[i]), self.X.index(b[i])])
+            else:
+                self.ranked_pairs.append([self.X.index(b[i]), self.X.index(a[i])])
+                
             
     def __iter__(self):
         self.iter_ind = -1
@@ -57,9 +63,10 @@ class ABData:
         copy.X     = self.X[:]
         copy.pairs = self.pairs[:]
         copy.ranks = self.ranks[:]
+        copy.ranked_pairs = self.ranked_pairs[:]
 
         return copy
-        
+
     @property
     def N(self):
         return len(self.X)
@@ -71,8 +78,8 @@ class ABData:
     @property
     def D(self):
         return len(self.X[0])
-    
 
+                
 def test():
     a = [0.5,1,2,3,4,5]
     b = [1,2,3,4,5,6]
