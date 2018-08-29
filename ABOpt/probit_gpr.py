@@ -22,7 +22,7 @@ class ProbitGPR:
         Dimensionality of the data
     kernel : kernel object
         The kernel specifying the covariance function of the GP. If None,
-        the kernel "RBF(1.0)" is used as default. Can be any scikitlearn kernel.
+        the kernel "Matern(1.0)" is used as default. Can be any scikitlearn kernel.
     length_scale : float or array_like
         Length scale. If vector, must be length D, where D is the dimension.
     sigma : float
@@ -52,8 +52,9 @@ class ProbitGPR:
             length_scale = np.ones(self.D)
 
         if kernel is None:
-            self.kernel = sk_kernels.RBF(length_scale=length_scale,
-                                         length_scale_bounds=(1e-5, 1e5))
+            self.kernel = sk_kernels.Matern(length_scale=length_scale,
+                                            length_scale_bounds=(1e-5, 1e5),
+                                            nu = 1.5)
         else:
             self.kernel = kernel
 
