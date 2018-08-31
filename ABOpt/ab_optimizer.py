@@ -61,9 +61,9 @@ class ABOptimizer:
         maxiter : int, optional
             Maximum number of iterations to perform. 
         '''
-        self.pGPR.fit(self.data)
+        self.pGPR.fit(self.data, verbose=verbose)
 
-    def get_optimal_next_N(self, X_test, N, cost_function='maxDiff', predict_method='determ', data=None, alpha=1):
+    def get_optimal_next_N(self, X_test, N, cost_function='maxDiff', predict_method='determ', data=None, alpha=1, verbose=True):
         '''
         Recursively computes the optimal next N points for testing
 
@@ -203,7 +203,7 @@ class ABOptimizer:
                 
             return cost
 
-
+        
         if N <= 0:
             return np.empty((0, self.D)), np.empty((0, self.D)), np.empty((0), dtype=np.int32)
 
@@ -216,8 +216,12 @@ class ABOptimizer:
             data = self.data.copy()
             top_level = True
         else:
-            self.pGPR.fit(data, fix_hyperparameters=True)
+            self.pGPR.fit(data, fix_hyperparameters=True, verbose=False)
             top_level = False
+
+        if top_level and verbose:
+            print('Getting optimal next N...', end=' ', flush=True)
+            t0 = datetime.now()
             
         # Get x_comp
         x_compare = get_x_compare(data, cost_function, alpha)
@@ -243,7 +247,7 @@ class ABOptimizer:
 
             # Compute the cost for X_test[i]
             costs[i] = compute_cost(test_data, X_test[i], x_compare, cost_function, alpha)
-            
+
         # Determine best next point according to the cost function
         if cost_function in ['maxMean', 'maxDiff', 'UCB']:
             ind = costs.argmax()
@@ -270,7 +274,10 @@ class ABOptimizer:
         # Re-fit the pGPR to the actual data if top level
         if top_level:
             self.pGPR.fit(self.data, fix_hyperparameters=True, verbose=False)
-        
+            if verbose:
+                dt = (datetime.now() - t0).total_seconds()
+                print('done. ({:.3f}s)'.format((datetime.now()-t0).total_seconds()))
+            
         return X_next, X_compare, Prefs
         
     def plot(self, N=100, block=True, ret_max=False, X_next=None, surface2D=False, xNhl=None): # optNx
@@ -432,7 +439,7 @@ class ABOptimizer:
         '''
         tf.summary.FileWriter(logdir, graph=self.graph)
 
-    
+        
 def test(N=50, M=20, D=1):
     def test_func(x, y, sigma=0.5):
         '''
@@ -455,24 +462,18 @@ def test(N=50, M=20, D=1):
         ABOpt.observe(a,b,r)
 
     ABOpt.fit()
-
-    #if D == 1: X_next = [[-0.5, 0, 0.5]]
-    #if D == 2: X_next = [[0,0],[-1,-1],[1,1],[-1,1],[1,-1]]
-    
-    mmax = ABOpt.plot(ret_max=True, block=False)
-    print(mmax)
     
     # Test optXn
-    XtestSp     = np.linspace(bounds[0,0], bounds[0,1], 4).reshape(-1,D)
+    XtestSp     = np.linspace(bounds[0,0], bounds[0,1], 8).reshape(-1,D)
     
-    N           = 2
+    N           = 4
     costFun     = 'UCB'
     outcomePred = 'determ'
     printStep   = True
     alpha = 1
 
     X_next = ABOpt.get_optimal_next_N(XtestSp, N, cost_function=costFun, predict_method=outcomePred, alpha=alpha)
-    print(X_next)
+#    print(X_next)
   
     ABOpt.plot(X_next=X_next[0])
 
