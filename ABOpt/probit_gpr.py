@@ -58,6 +58,8 @@ class ProbitGPR:
         else:
             self.kernel = kernel
 
+        self.kernel_ = clone(self.kernel) # Create clone for fitting hyperparams.
+
     def fit(self, data, tol=1e-7, maxiter=5e2, verbose=True, fix_hyperparameters=False):
         '''
         Fit the model by MAP estimation
@@ -74,6 +76,14 @@ class ProbitGPR:
         fix_hyperparameters : bool, optional
             If True, does not re-fit hyperparameters
         '''
+        if verbose:
+            if not self.fit_hyperparameters or fix_hyperparameters:
+                print('fitting fMAP...', end=' ', flush=True)
+            else:
+                print('fitting fMAP and hyperparameters...', end=' ', flush=True)
+            t0 = datetime.now()
+
+        
         # Preprocessing
         #=================================================================
         # Ensure data is a ABData struct
@@ -83,8 +93,10 @@ class ProbitGPR:
             self.data = data_structs.ABData()
             self.data[data[0], data[1]] = data[2]
 
-        # Clone kernel (so as not to modify base kernel)
-        self.kernel_ = clone(self.kernel)
+        # Clone kernel (so as not to modify base kernel when fitting)
+        # If hyperparameters are fixed, no need to clone base kernel
+        if not fix_hyperparameters:
+            self.kernel_ = clone(self.kernel)
 
         # SKLearn stuff
         self._rng = check_random_state(None)
@@ -96,21 +108,18 @@ class ProbitGPR:
         for i in range(N):
             self.ind_mat[i,:] = [1 if pair[0] == i else -1 if pair[1] == i else 0 for pair in self.data.ranked_pairs]
 
-        if verbose: print('fitting fMAP...', end=' ', flush=True)
-        t0 = datetime.now()
-
         # Fitting
         #===========================================================================
         # Initialize f_MAP
         self.f_MAP = np.zeros((N,1))
 
         # Fitting f_MAP ONLY
-        if not self.fit_hyperparameters:
+        if not self.fit_hyperparameters or fix_hyperparameters:
             # Just run the opt_func once
             self._opt_func()
             theta = self.kernel_.theta
             # Nothing else to do here. f_MAP, K_inv, and H are all saved to self in opt_func()
-
+            
         # Fitting f_MAP and hyperparameters
         else:
             # Define objective function for constrained optimization
@@ -125,8 +134,7 @@ class ProbitGPR:
             # Solve first optimization problem
             optima = [(self._constrained_optimization(obj_func,
                                                       self.kernel_.theta,
-                                                      self.kernel_.bounds))]
-
+                                                      self.kernel_.bounds))]                
             # Re-run optimizer for n_restarts
             if self.n_restarts_optimizer > 0:
                 if not np.isfinite(self.kernel_.bounds).all():
@@ -147,13 +155,13 @@ class ProbitGPR:
 
             # Set internal kernel's hyperparameters
             self.kernel_ = self.kernel_.clone_with_theta(theta)
-
+            
         # Compute S matrix and save (for faster predictions)
         self.S = np.matmul(self.K_inv, np.linalg.solve(self.H, self.K_inv)) - self.K_inv
 
         # Finish up
-        dt = (datetime.now() - t0).total_seconds()
         if verbose:
+            dt = (datetime.now() - t0).total_seconds()
             print('done. ({:.3f}s)'.format((datetime.now()-t0).total_seconds()))
             print('  hyperparameters: ['+' '.join(['{:.2e}'.format(x) for x in np.exp(theta)])+']')
       
