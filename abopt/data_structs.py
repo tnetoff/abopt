@@ -14,7 +14,7 @@ class ABData:
          self.pairs        = [] # List of pairs
          self.ranks        = [] # List of ranks
          self.ranked_pairs = [] # List of pairs, where first element is preferred
-         self.bounds       = [] # Keep list of min/max on each dimension
+         self._bounds       = [] # Keep list of min/max on each dimension
          
     def __setitem__(self, key, value):
         r = np.array(value, copy=True).reshape(-1)
@@ -38,11 +38,11 @@ class ABData:
         if x not in self.X:
             self.X.append(x)
             
-            while len(self.X[-1]) < len(self.bounds):
-                self.bounds.append([np.inf, -np.inf])
+            while len(self.X[-1]) > len(self._bounds):
+                self._bounds.append([np.inf, -np.inf])
             for j in range(len(self.X[-1])):
-                self.bounds[j][0] = min(self.bounds[j][0], self.X[-1][j])
-                self.bounds[j][1] = max(self.bounds[j][1], self.X[-1][j])
+                self._bounds[j][0] = min(self._bounds[j][0], self.X[-1][j])
+                self._bounds[j][1] = max(self._bounds[j][1], self.X[-1][j])
 
                 
     def __iter__(self):
@@ -87,7 +87,10 @@ class ABData:
     @property
     def D(self):
         return len(self.X[0])
-                
+
+    @property
+    def bounds(self):
+        return np.array(self._bounds)
 def test():
     a = [0.5,1,2,3,4,5]
     b = [1,2,3,4,5,6]
