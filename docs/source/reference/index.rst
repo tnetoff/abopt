@@ -6,7 +6,7 @@
 :Version: |version|
 :Date: |today|
 
-.. module:: ABOpt
+.. module:: abopt
 
 This reference manual details functions, modules, and objects
 included in |project|.
@@ -14,4 +14,4 @@ included in |project|.
 .. toctree::
    :maxdepth: 3
 
-   ABOpt
+   abopt

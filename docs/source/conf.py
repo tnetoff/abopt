@@ -68,7 +68,7 @@ source_suffix = '.rst'
 master_doc = 'index'
 
 # General information about the project.
-project = 'ABOpt'
+project = 'abopt'
 copyright = '2018, Logan Grado'
 author = 'Logan Grado'
 
@@ -77,8 +77,8 @@ author = 'Logan Grado'
 # built documents.
 #
 # The short X.Y version.
-import ABOpt
-version = ABOpt.__version__
+import abopt
+version = abopt.__version__
 # The full version, including alpha/beta/rc tags.
 release = version
 
@@ -138,7 +138,7 @@ html_sidebars = {
 # -- Options for HTMLHelp output ------------------------------------------
 
 # Output file base name for HTML help builder.
-htmlhelp_basename = 'ABOptdoc'
+htmlhelp_basename = 'aboptdoc'
 
 
 # -- Options for LaTeX output ---------------------------------------------
@@ -165,7 +165,7 @@ latex_elements = {
 # (source start file, target name, title,
 #  author, documentclass [howto, manual, or own class]).
 latex_documents = [
-    (master_doc, 'ABOpt.tex', 'ABOpt Documentation',
+    (master_doc, 'abopt.tex', 'abopt Documentation',
      'Logan Grado', 'manual'),
 ]
 
@@ -175,7 +175,7 @@ latex_documents = [
 # One entry per manual page. List of tuples
 # (source start file, name, description, authors, manual section).
 man_pages = [
-    (master_doc, 'abopt', 'ABOpt Documentation',
+    (master_doc, 'abopt', 'abopt Documentation',
      [author], 1)
 ]
 
@@ -186,8 +186,8 @@ man_pages = [
 # (source start file, target name, title, author,
 #  dir menu entry, description, category)
 texinfo_documents = [
-    (master_doc, 'ABOpt', 'ABOpt Documentation',
-     author, 'ABOpt', 'One line description of project.',
+    (master_doc, 'abopt', 'abopt Documentation',
+     author, 'abopt', 'One line description of project.',
      'Miscellaneous'),
 ]
 

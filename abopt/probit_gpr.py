@@ -10,7 +10,7 @@ from sklearn.utils import check_random_state
 from sklearn.base import clone
 from sklearn.gaussian_process import kernels as sk_kernels
 
-from ABOpt import data_structs
+from abopt import data_structs
 
 class ProbitGPR:
     '''
@@ -101,7 +101,7 @@ class ProbitGPR:
         # SKLearn stuff
         self._rng = check_random_state(None)
         
-        N, M = data.N, data.M
+        N, M = self.data.N, self.data.M
 
         # Create indicator matrix
         self.ind_mat = np.zeros((N,M),dtype=int)                        #indicator matrix [NxM]

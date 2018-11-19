@@ -1,8 +1,8 @@
 import numpy as np
 from datetime import datetime
 
-from ABOpt import data_structs
-from ABOpt.probit_gpr import ProbitGPR
+from abopt import data_structs
+from abopt.probit_gpr import ProbitGPR
 
 class ABOptimizer:
     '''
@@ -22,8 +22,8 @@ class ABOptimizer:
         
     Examples
     ----------
-    >>> import ABOpt
-    >>> Opt=ABOpt.ABOptimizer(bounds=[[20, 100], [100,500]], length_scale=[2,20], var_names=['Frequency (Hz)','Pulse Width (muSec)'], fit_hyperparameters=True)
+    >>> import abopt
+    >>> Opt=abopt.ABOptimizer(bounds=[[20, 100], [100,500]], length_scale=[2,20], var_names=['Frequency (Hz)','Pulse Width (muSec)'], fit_hyperparameters=True)
     '''
     def __init__(self, bounds, var_names=None, length_scale=None, fit_hyperparameters=True):
         self.data   = data_structs.ABData()

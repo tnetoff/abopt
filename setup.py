@@ -1,6 +1,9 @@
 from setuptools import setup, find_packages
-import re
+import re, os
 import unittest
+
+# Get package name from directory
+name = os.path.basename(os.path.dirname(os.path.realpath(__file__)))
 
 # Read version from __init__.py
 with open('ABOpt/__init__.py', 'r') as file:
@@ -10,12 +13,12 @@ with open('ABOpt/__init__.py', 'r') as file:
 if not version:
     raise RuntimeError('Cannot find version information')
 
-setup(name             = 'ABOpt',
+setup(name             = name,
       version          = version,
       author           = 'Logan Grado',
       author_email     = 'grado@umn.edu',
       description      = 'AB Optimization',
-      license          = '',
+      license          = 'None',
       url              = '',
       packages         = ['ABOpt'],
       install_requires = ['numpy',
