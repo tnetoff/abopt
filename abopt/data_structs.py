@@ -10,11 +10,12 @@ class ABData:
     >>> data[a,b] = r
     '''
     def __init__(self):
-        self.X = [] # List of unique instances
-        self.pairs = [] # List of pairs
-        self.ranks = [] # List of ranks
-        self.ranked_pairs = [] # List of pairs, where first element is preferred
-        
+         self.X            = [] # List of unique instances
+         self.pairs        = [] # List of pairs
+         self.ranks        = [] # List of ranks
+         self.ranked_pairs = [] # List of pairs, where first element is preferred
+         self._bounds       = [] # Keep list of min/max on each dimension
+         
     def __setitem__(self, key, value):
         r = np.array(value, copy=True).reshape(-1)
 
@@ -22,10 +23,8 @@ class ABData:
         a, b = [np.array(k, copy=True).reshape(len(r),-1).tolist() for k in key]
 
         for i in range(len(r)):
-            if a[i] not in self.X:
-                self.X.append(a[i])
-            if b[i] not in self.X:
-                self.X.append(b[i])
+            self._add_instance(a[i])
+            self._add_instance(b[i])
 
             self.pairs.append([self.X.index(a[i]), self.X.index(b[i])])
             self.ranks.append(r[i])
@@ -34,8 +33,18 @@ class ABData:
                 self.ranked_pairs.append([self.X.index(a[i]), self.X.index(b[i])])
             else:
                 self.ranked_pairs.append([self.X.index(b[i]), self.X.index(a[i])])
-                
+
+    def _add_instance(self, x):
+        if x not in self.X:
+            self.X.append(x)
             
+            while len(self.X[-1]) > len(self._bounds):
+                self._bounds.append([np.inf, -np.inf])
+            for j in range(len(self.X[-1])):
+                self._bounds[j][0] = min(self._bounds[j][0], self.X[-1][j])
+                self._bounds[j][1] = max(self._bounds[j][1], self.X[-1][j])
+
+                
     def __iter__(self):
         self.iter_ind = -1
         return self
@@ -79,7 +88,9 @@ class ABData:
     def D(self):
         return len(self.X[0])
 
-                
+    @property
+    def bounds(self):
+        return np.array(self._bounds)
 def test():
     a = [0.5,1,2,3,4,5]
     b = [1,2,3,4,5,6]

@@ -1,7 +1,7 @@
-ABOpt package
+abopt package
 =============
 
-.. automodule:: ABOpt
+.. automodule:: abopt
     :members:
     :undoc-members:
     :show-inheritance:
@@ -9,26 +9,26 @@ ABOpt package
 Submodules
 ----------
 
-ABOpt\.data\_structs module
+abopt\.data\_structs module
 ---------------------------
 
-.. automodule:: ABOpt.data_structs
+.. automodule:: abopt.data_structs
     :members:
     :undoc-members:
     :show-inheritance:
 
-ABOpt\.ab_optimizer module
+abopt\.ab_optimizer module
 -------------------------------
 
-.. automodule:: ABOpt.ab_optimizer
+.. automodule:: abopt.ab_optimizer
     :members:
     :undoc-members:
     :show-inheritance:
 
-ABOpt\.probit\_gpr module
+abopt\.probit\_gpr module
 --------------------------------
 
-.. automodule:: ABOpt.probit_gpr
+.. automodule:: abopt.probit_gpr
     :members:
     :undoc-members:
     :show-inheritance:
