@@ -6,7 +6,7 @@ import unittest
 name = os.path.basename(os.path.dirname(os.path.realpath(__file__)))
 
 # Read version from __init__.py
-with open('ABOpt/__init__.py', 'r') as file:
+with open('abopt/__init__.py', 'r') as file:
     version = re.search(r'^__version__\s*=\s*[\'"]([^\'"]*)[\'"]',
                         file.read(), re.MULTILINE).group(1)
 
@@ -20,7 +20,7 @@ setup(name             = name,
       description      = 'AB Optimization',
       license          = 'None',
       url              = '',
-      packages         = ['ABOpt'],
+      packages         = ['abopt'],
       install_requires = ['numpy',
                           'scipy',
                           'sklearn'],
