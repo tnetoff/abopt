@@ -126,7 +126,8 @@ class ABOptimizer:
            
             elif cost_function == 'UCB':
                 AcquistionFunction = mu + alpha*sigma
-                x_compare = data.X[AcquistionFunction.argmax()]                
+                x_compare = data.X[AcquistionFunction.argmax()] 
+                print('using UCB in x_compare')
             
             return x_compare
 
@@ -200,10 +201,11 @@ class ABOptimizer:
             elif cost_function == 'UCB':
                 mu, sigma = self.pGPR.predict(data.X, return_std=True)
                 cost = np.sum(mu)+alpha*np.sum(sigma)
+                print('Using UCB cost function')
                 
             return cost
 
-        
+        print('Predict is using ', cost_function, 'cost function')
         if N <= 0:
             return np.empty((0, self.D)), np.empty((0, self.D)), np.empty((0), dtype=np.int32)
 
@@ -280,7 +282,7 @@ class ABOptimizer:
             
         return X_next, X_compare, Prefs
         
-    def plot(self, N=100, block=True, ret_max=False, X_next=None, surface2D=False, xNhl=None): # optNx
+    def plot(self, N=100, block=True, ret_max=False, X_next=None, ret_im=False, surface2D=False, xNhl=None, alpha=1): # optNx
         '''
         Plot the observed points and fit over the test space
 
@@ -298,6 +300,8 @@ class ABOptimizer:
             If True, plots 3D surface plots
         xNhl : bool, optional
             If True, plots the next points
+        alpha : 1, optional
+            Scales STD in UCB Acquistion function
 
         Returns
         -------
@@ -327,7 +331,7 @@ class ABOptimizer:
                                mu - sigma,
                                alpha=0.2, color='C0',
                                zorder=0)
-            ax[1].plot(X, mu + sigma)
+            ax[1].plot(X, mu + alpha*sigma)
 
             if X_next is not None:
                 mu = self.pGPR.predict(X_next)
@@ -358,7 +362,7 @@ class ABOptimizer:
 
                 im0 = ax[0].pcolormesh(XX, YY, mu)
                 cb0 = plt.colorbar(im0, ax=ax[0])
-                im1 = ax[1].pcolormesh(XX, YY, sigma)
+                im1 = ax[1].pcolormesh(XX, YY, mu+alpha*sigma)
                 cb1 = plt.colorbar(im1, ax=ax[1])
 
                 X_obs = np.array(self.data.X)
@@ -372,7 +376,7 @@ class ABOptimizer:
 
                 ax[0].set_title('Predicted $\mu$ and $\sigma$')
                 cb0.set_label('$\mu$')
-                cb1.set_label('$\sigma$')
+                cb1.set_label('$UCB$')
 
                 ax[0].legend(loc='upper center', bbox_to_anchor=(0.5,0),
                              ncol=2)
@@ -411,7 +415,7 @@ class ABOptimizer:
                 ax11.set_ylabel('Test Space (2nd dim)')
             plt.tight_layout()
             
-            return X, mu
+            return X, mu, fig, im0
             
         X_ranges = [np.linspace(self.bounds[i,0], self.bounds[i,1], N) for i in range(self.D)]
 
@@ -421,12 +425,14 @@ class ABOptimizer:
             X, mu = plot_1D(X_ranges, X_next)
 
         if self.D == 2:
-            X, mu = plot_2D(X_ranges, X_next, surface2D)        
+            X, mu, fig, im = plot_2D(X_ranges, X_next, surface2D)        
 
         plt.show(block=block)
 
         if ret_max:
             return X[np.argmax(mu)], np.max(mu)
+        if ret_im:
+            return X, mu, fig, im
 
     def log_graph(self, logdir):
         '''
