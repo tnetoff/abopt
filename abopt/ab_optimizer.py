@@ -1,8 +1,8 @@
 import numpy as np
 from datetime import datetime
 
-from abopt import data_structs
-from abopt.probit_gpr import ProbitGPR
+from ABOpt import data_structs
+from ABOpt.probit_gpr import ProbitGPR
 
 class ABOptimizer:
     '''
@@ -22,10 +22,10 @@ class ABOptimizer:
         
     Examples
     ----------
-    >>> import abopt
-    >>> Opt=abopt.ABOptimizer(bounds=[[20, 100], [100,500]], length_scale=[2,20], var_names=['Frequency (Hz)','Pulse Width (muSec)'], fit_hyperparameters=True)
+    >>> import ABOpt
+    >>> Opt=ABOpt.ABOptimizer(bounds=[[20, 100], [100,500]], length_scale=[2,20], var_names=['Frequency (Hz)','Pulse Width (muSec)'], fit_hyperparameters=True)
     '''
-    def __init__(self, bounds, var_names=None, length_scale=None, fit_hyperparameters=True):
+    def __init__(self, bounds, var_names=None, length_scale=None, fit_hyperparameters=True,logscale=False):
         self.data   = data_structs.ABData()
         self.bounds = np.array(bounds).reshape(-1,2)   # Bounds is assumed to be Dx2
         self.D      = self.bounds.shape[0]
@@ -34,8 +34,11 @@ class ABOptimizer:
                                 fit_hyperparameters = fit_hyperparameters)
 
         self.var_names = var_names
+        self.logscale=logscale
+
         if self.var_names is None:
             self.var_names = ['var_{}'.format(i) for i in range(self.D)]
+        
         
     def observe(self,a,b,r):
         '''
@@ -127,7 +130,7 @@ class ABOptimizer:
             elif cost_function == 'UCB':
                 AcquistionFunction = mu + alpha*sigma
                 x_compare = data.X[AcquistionFunction.argmax()] 
-                print('using UCB in x_compare')
+                #print('using UCB in x_compare')
             
             return x_compare
 
@@ -201,11 +204,13 @@ class ABOptimizer:
             elif cost_function == 'UCB':
                 mu, sigma = self.pGPR.predict(data.X, return_std=True)
                 cost = np.sum(mu)+alpha*np.sum(sigma)
-                print('Using UCB cost function')
-                
+#                print('Using UCB cost function')
+#                print('alpha= ', alpha)
+#                print('mu= ',mu)
+#                print('sigma= ', sigma)
             return cost
 
-        print('Predict is using ', cost_function, 'cost function')
+        #print('Predict is using ', cost_function, 'cost function')
         if N <= 0:
             return np.empty((0, self.D)), np.empty((0, self.D)), np.empty((0), dtype=np.int32)
 
@@ -232,6 +237,7 @@ class ABOptimizer:
         prefs = np.zeros(X_test.shape[0], dtype=np.int)
         costs = np.zeros(X_test.shape[0])
         for i in range(X_test.shape[0]):
+            print ('test point {:d} in {:d}'.format(i,X_test.shape[0]) )
             # Create a data copy
             test_data = data.copy()
 
@@ -267,6 +273,7 @@ class ABOptimizer:
                                                            N              = N,
                                                            cost_function  = cost_function,
                                                            predict_method = predict_method,
+                                                           alpha          = alpha,
                                                            data           = data)
         # Stack everything
         X_next    = np.vstack((x_next, X_next)) # Stack best points
@@ -282,10 +289,10 @@ class ABOptimizer:
             
         return X_next, X_compare, Prefs
         
-    def plot(self, N=100, block=True, ret_max=False, X_next=None, ret_im=False, surface2D=False, xNhl=None, alpha=1): # optNx
+    def plot(self, N=100, block=False, ret_max=False, X_next=None, ret_im=False, surface2D=False, xNhl=None, alpha=1): # optNx
         '''
         Plot the observed points and fit over the test space
-
+        
         Parameters
         ----------
         N : int
@@ -312,7 +319,7 @@ class ABOptimizer:
         '''
         
         import matplotlib as mpl
-        mpl.use('TkAgg')
+        #mpl.use('TkAgg')
         if surface2D:
             from mpl_toolkits.mplot3d import Axes3D
         import matplotlib.pyplot as plt
@@ -359,24 +366,40 @@ class ABOptimizer:
 
             if not surface2D:
                 fig,ax = plt.subplots(2,1, figsize=(5,7), sharex=True, sharey=True)
-
+                if self.logscale:
+                    XX=np.exp(XX)
+                    YY=np.exp(YY)
+                
                 im0 = ax[0].pcolormesh(XX, YY, mu)
                 cb0 = plt.colorbar(im0, ax=ax[0])
                 im1 = ax[1].pcolormesh(XX, YY, mu+alpha*sigma)
+                #im1 = ax[1].pcolormesh(XX, YY, sigma)
                 cb1 = plt.colorbar(im1, ax=ax[1])
 
                 X_obs = np.array(self.data.X)
+                if self.logscale:
+                    X_obs=np.exp(self.data.X)
+                counter=1
                 for axes in ax:
                     axes.scatter(X_obs[:,0], X_obs[:,1], zorder=10, c='k', marker='+', label='Observed')
                     if X_next is not None:
+                        if self.logscale and counter==1:
+                            X_next=np.exp(X_next)
                         axes.scatter(X_next[:,0], X_next[:,1], zorder=10, c='r', marker='x', label='Next')
-                    
-                    axes.set_xlim(*self.bounds[0])
-                    axes.set_ylim(*self.bounds[1])
+                    if self.logscale:
+                        axes.set_xlim(*np.exp(self.bounds[0]))
+                        axes.set_ylim(*np.exp(self.bounds[1]))
+                    else:
+                        axes.set_xlim(*self.bounds[0])
+                        axes.set_ylim(*self.bounds[1])
+                    counter=counter+1
 
-                ax[0].set_title('Predicted $\mu$ and $\sigma$')
+
+
+                ax[0].set_title('Predicted $\mu$ and $UCB$')
                 cb0.set_label('$\mu$')
                 cb1.set_label('$UCB$')
+                #cb1.set_label('$\sigma$')
 
                 ax[0].legend(loc='upper center', bbox_to_anchor=(0.5,0),
                              ncol=2)
@@ -419,7 +442,9 @@ class ABOptimizer:
             
         X_ranges = [np.linspace(self.bounds[i,0], self.bounds[i,1], N) for i in range(self.D)]
 
-        if X_next is not None: X_next = np.array(X_next).reshape(-1,self.D)
+        if X_next is not None: 
+            X_next = np.array(X_next).reshape(-1,self.D)
+
         
         if self.D == 1:
             X, mu = plot_1D(X_ranges, X_next)
@@ -476,7 +501,7 @@ def test(N=50, M=20, D=1):
     costFun     = 'UCB'
     outcomePred = 'determ'
     printStep   = True
-    alpha = 1
+    alpha = 10
 
     X_next = ABOpt.get_optimal_next_N(XtestSp, N, cost_function=costFun, predict_method=outcomePred, alpha=alpha)
 #    print(X_next)
