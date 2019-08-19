@@ -10,7 +10,7 @@ from sklearn.utils import check_random_state
 from sklearn.base import clone
 from sklearn.gaussian_process import kernels as sk_kernels
 
-from abopt import data_structs
+from ABOpt import data_structs
 
 class ProbitGPR:
     '''
@@ -101,7 +101,7 @@ class ProbitGPR:
         # SKLearn stuff
         self._rng = check_random_state(None)
         
-        N, M = self.data.N, self.data.M
+        N, M = data.N, data.M
 
         # Create indicator matrix
         self.ind_mat = np.zeros((N,M),dtype=int)                        #indicator matrix [NxM]
@@ -126,9 +126,10 @@ class ProbitGPR:
             def obj_func(theta, eval_gradient=True):
                 if eval_gradient:
                     log_post, grad = self._opt_func(theta, eval_gradient=True)
-                    return log_post, grad
+                    return -log_post, -grad
                 else:
-                    log_post
+                    - log_post
+                    
 
 
             # Solve first optimization problem
@@ -231,7 +232,7 @@ class ProbitGPR:
         ----------
         theta : array_like
         eval_gradient : bool
-            If True, returns the gradient of the log evidence w.r.t. theta
+
         maxiter : int
             Maximum iterations for f_MAP optimization
         tol : float
@@ -321,9 +322,8 @@ class ProbitGPR:
         if eval_gradient:
             # Compute gradient on theta
             grad = g_theta(self.K_inv, dK, self.f_MAP, self.H).reshape(-1)
-
-            return log_post, grad
-
+            return log_evi, grad
+        
         return log_post
 
     def _constrained_optimization(self, obj_func, initial_theta, bounds):
