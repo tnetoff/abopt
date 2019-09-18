@@ -1,11 +1,11 @@
 Metadata-Version: 1.2
-Name: ABOpt
+Name: abopt
 Version: 0.6.3
 Summary: AB Optimization
 Home-page: UNKNOWN
 Author: Logan Grado
 Author-email: grado@umn.edu
-License: UNKNOWN
+License: None
 Description: UNKNOWN
 Platform: UNKNOWN
 Requires-Python: >3

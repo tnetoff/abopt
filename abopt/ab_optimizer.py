@@ -1,8 +1,8 @@
 import numpy as np
 from datetime import datetime
 
-from ABOpt import data_structs
-from ABOpt.probit_gpr import ProbitGPR
+from abopt import data_structs
+from abopt.probit_gpr import ProbitGPR
 
 class ABOptimizer:
     '''
